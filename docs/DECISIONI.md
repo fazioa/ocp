@@ -1,0 +1,19 @@
+# Decisioni tecniche
+
+1. **Client PWA**: HTML/CSS/JavaScript e Leaflet, come richiesto. È installabile da browser e riutilizza lo stesso client per ufficio e operatori.
+2. **Backend PHP senza framework**: riduce dipendenze e consente deploy FTP/File Manager su hosting condiviso Aruba senza SSH/Composer.
+3. **Database MySQL/MariaDB**: schema coerente con il modello fornito; coordinate DECIMAL(9,6).
+4. **Aggiornamenti**: polling HTTP ogni 8 secondi. Il parametro `since` è previsto per i pin; posizioni aggiornate tramite snapshot periodico. Non sono usati WebSocket.
+5. **Autenticazione**: bearer token casuale, conservato nel DB solo come hash SHA-256; scadenza configurabile.
+6. **Foto**: archivio fuori dalla web root e consegna tramite endpoint autenticato. Le immagini vengono ricodificate con GD quando possibile per rimuovere i metadati incorporati.
+7. **Mappa**: OpenStreetMap per strada. Satellite configurabile in `public/assets/config.js`; Esri World Imagery è disabilitato di default e soggetto ai termini del provider.
+8. **Permessi**: admin e ufficio possono creare/modificare/spostare/chiudere pin; operatore può consultare, commentare e caricare foto. Creazione pin operatori disabilitata di default.
+9. **Spostamento pin**: bloccato di default nel client e ricontrollato dal server; conferma esplicita e registrazione in `pin_moves`.
+10. **Posizione**: invio solo con turno attivo; il pulsante fine turno chiude il turno. La PWA necessita pagina aperta e condizioni compatibili per mantenere il GPS.
+11. **Primo admin**: creato con script temporaneo manuale e poi lo script va cancellato.
+12. **Framework .NET**: non utilizzato. Visual Studio 2026 Community è l'IDE; non occorre una `.sln` perché il target è web/PHP.
+13. **Mobile**: `mobile/` contiene un wrapper Capacitor che integra `@capacitor-community/background-geolocation`. Le autorizzazioni native per Android/iOS e la firma dell'app vanno configurate e provate sui dispositivi reali; la PWA non garantisce il GPS in background.
+14. **Privacy**: il log posizioni è predisposto, ma cancellazione automatica e cron vanno configurati in base alla retention approvata. Non attivare il tracciamento prima di aver completato gli adempimenti applicabili.
+
+15. **Ospiti**: ruolo in sola lettura con autorizzazione per singolo pin, controllata sia nelle liste sia nei dettagli, commenti e foto. L'admin gestisce le autorizzazioni da mappa, lista e ricerca testuale; il passaggio sul nome attenua i pin non autorizzati.
+16. **Stato della consegna**: include accesso, gestione ospiti e assegnazione pin, icone e colori dei pin, foto protette con data di scatto, turni e posizioni. Modifica utenti, reset password, consultazione audit e retention automatica restano da aggiungere all'interfaccia o configurare prima della produzione.

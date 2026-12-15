@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172554">
+  <meta name="description" content="Mappa operativa per servizi sul campo">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="./assets/style.css">
+  <link rel="stylesheet" href="./assets/style-extra.css">
+  <title>Osservazione – Mappa operativa</title>
+</head>
+<body>
+<header class="topbar"><strong>Osservazione</strong><span id="who"></span><button id="profileBtn" class="secondary hidden" type="button">La mia icona</button><button id="logoutBtn" class="secondary hidden">Esci</button></header>
+<main>
+<section id="loginPanel" class="panel login">
+  <h1>Accesso</h1>
+  <form id="loginForm">
+    <label>Email<input type="email" id="email" required autocomplete="username"></label>
+    <label>Password<input type="password" id="password" required autocomplete="current-password"></label>
+    <button type="submit">Accedi</button>
+    <p id="loginError" class="error" role="alert"></p>
+  </form>
+</section>
+<section id="appPanel" class="hidden">
+  <div class="toolbar">
+    <button id="shiftBtn">Inizio servizio</button>
+    <button id="editModeBtn" class="warning hidden">Modalità modifica</button>
+    <button id="newPinBtn" class="secondary hidden">Nuovo pin</button>
+    <button id="usersBtn" class="secondary hidden" type="button">Gestione utenti</button>
+    <button id="layerBtn" class="secondary">Satellite</button>
+    <span id="status" aria-live="polite"></span>
+  </div>
+  <div id="editBanner" class="edit-banner hidden">MODALITÀ MODIFICA ATTIVA – i pin sono trascinabili. Uscita automatica dopo 5 minuti.</div>
+  <div class="map-layout">
+    <div id="map" aria-label="Mappa operativa"></div>
+    <aside id="peoplePanel" class="people-panel" aria-label="Operatori in servizio">
+      <h2>Utenti in servizio</h2>
+      <ul id="userList" class="user-list"><li class="user-empty">Nessun operatore in servizio</li></ul>
+      <section id="guestMapSection" class="guest-map-section hidden"><h2>Ospiti</h2><ul id="guestMapList" class="user-list"></ul></section>
+    </aside>
+  </div>
+  <p class="hint" id="gpsHint">La posizione viene condivisa solo durante il servizio. Nel browser, il sistema può sospendere il GPS quando l'app passa in secondo piano; per il tracciamento continuo usare l'app mobile nativa.</p>
+</section>
+</main>
+<dialog id="pinDialog">
+  <form method="dialog" class="dialog-head"><h2 id="pinTitle">Scheda pin</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <div id="pinBody"></div>
+</dialog>
+<dialog id="editDialog">
+  <form id="pinForm">
+    <h2 id="pinFormHeading">Nuovo pin</h2>
+    <label>Titolo<input id="pinName" maxlength="120" required></label>
+    <label>Descrizione<textarea id="pinDescription" rows="4"></textarea></label>
+    <label>Icona<select id="pinIcon"></select></label>
+    <label>Colore<input id="pinColor" type="color" value="#dc2626"></label>
+    <label>Latitudine<input id="pinLat" type="number" step="0.000001" required></label>
+    <label>Longitudine<input id="pinLng" type="number" step="0.000001" required></label>
+    <label>Stato<select id="pinState"><option value="attivo">Attivo</option><option value="chiuso">Chiuso</option></select></label>
+    <div class="actions"><button type="submit">Salva</button><button type="button" class="secondary" id="cancelPin">Annulla</button></div>
+  </form>
+</dialog>
+<dialog id="iconDialog">
+  <form method="dialog" class="dialog-head"><h2>Scegli la tua icona</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <p>La scelta appare accanto al tuo nome e sulla mappa.</p>
+  <div id="iconPicker" class="icon-picker" role="group" aria-label="Icone disponibili"></div>
+</dialog>
+<dialog id="usersDialog">
+  <form method="dialog" class="dialog-head"><h2>Gestione utenti</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <form id="userForm">
+    <h3>Nuovo utente</h3>
+    <label>Nome<input id="userName" maxlength="100" required></label>
+    <label>Email<input id="userEmail" type="email" maxlength="190" required></label>
+    <label>Tipo di account<select id="userRole"><option value="operatore">Operatore</option><option value="ospite">Ospite</option><option value="ufficio">Ufficio</option><option value="admin">Admin</option></select></label>
+    <p id="guestRoleHelp" class="hint hidden">L'ospite vede solo i pin che gli assegni e non condivide la posizione.</p>
+    <label>Password iniziale<input id="userPassword" type="password" minlength="12" autocomplete="new-password" required><small>Almeno 12 caratteri; comunicala all'utente con un canale sicuro.</small></label>
+    <button type="submit">Crea utente</button>
+    <p id="userFormMessage" class="error" role="status"></p>
+  </form>
+  <h3>Account esistenti</h3>
+  <p class="hint">Per un ospite usa “Pin visibili” per cambiare l'accesso. Passando il mouse sul suo nome, i pin non autorizzati vengono attenuati sulla mappa.</p>
+  <ul id="adminUserList" class="admin-user-list"><li>Caricamento…</li></ul>
+</dialog>
+<dialog id="accessDialog" class="access-dialog">
+  <form method="dialog" class="dialog-head"><h2 id="accessHeading">Pin visibili all'ospite</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <p>Seleziona i pin sulla mappa, dalla lista oppure cercandoli per testo. Le tre modalità aggiornano la stessa selezione.</p>
+  <label>Cerca pin<input id="accessPinSearch" type="search" placeholder="Titolo o descrizione"></label>
+  <div class="access-layout"><div id="accessMap" aria-label="Seleziona pin dalla mappa"></div><ul id="accessPinList" class="access-pin-list"></ul></div>
+  <div class="actions"><button id="saveAccess" type="button">Salva pin autorizzati</button><button id="cancelAccess" type="button" class="secondary">Annulla</button></div>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="./assets/config.js"></script>
+<script src="./assets/app.js"></script>
+</body></html>

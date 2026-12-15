@@ -1,0 +1,10 @@
+{
+  "appId": "it.xorse.osservazione",
+  "appName": "Osservazione",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

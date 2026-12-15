@@ -1,0 +1,32 @@
+/* Pannello operatori e marker con icone personali */
+.map-layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:stretch}
+.people-panel{height:calc(100dvh - 190px);min-height:420px;overflow:auto;background:#fff;border-radius:12px;padding:14px;box-shadow:0 2px 12px #0f172a12}
+.people-panel h2{font-size:16px;margin:2px 0 12px}
+.user-list,.admin-user-list{list-style:none;padding:0;margin:0}
+.user-row{display:grid;grid-template-columns:16px 30px minmax(0,1fr);gap:8px;align-items:center;padding:9px 2px;border-bottom:1px solid #e2e8f0}
+.user-row-text{min-width:0}.user-row-name{font-weight:650;overflow-wrap:anywhere}.user-row-time{font-size:11px;color:#64748b;margin-top:2px}
+.location-dot{width:12px;height:12px;border-radius:50%;background:#16a34a;border:2px solid #fff;box-shadow:0 0 0 1px #64748b;display:inline-block}
+.location-dot.stale,.location-dot.unknown{background:#94a3b8}.user-glyph{font-size:20px;text-align:center;line-height:1}.user-empty{font-size:13px;color:#64748b;padding:8px 0}
+.operator-marker,.pin-marker{background:transparent;border:0}
+.operator-marker-inner{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#16a34a;border:2px solid #fff;box-shadow:0 1px 5px #0f172a88;font-size:19px}
+.operator-marker-inner.stale{background:#94a3b8}
+.pin-marker-inner{width:36px;height:40px;display:grid;place-items:center;background:var(--pin-color);color:#fff;border:2px solid #fff;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);box-shadow:0 2px 6px #0005;font-size:18px}
+.pin-marker-inner span{transform:rotate(45deg);filter:drop-shadow(0 1px 1px #0008)}
+.pin-marker-inner.pin-denied{color:#cbd5e1;border-color:#e2e8f0;box-shadow:0 1px 4px #0f172a18}
+.pin-marker-inner.pin-denied span{filter:none}
+.icon-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:7px;max-height:52dvh;overflow:auto;padding:2px}
+.icon-choice{min-height:66px;background:#f1f5f9;color:#0f172a;border:2px solid transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:5px}
+.icon-choice .glyph{font-size:25px;line-height:1.1}.icon-choice small{font-size:10px;font-weight:500}.icon-choice.selected{border-color:#2563eb;background:#dbeafe}
+#pinColor{height:44px;padding:5px;max-width:90px}
+.photo-link{display:inline-block;cursor:zoom-in}.photo-link:focus-visible{outline:3px solid #2563eb;border-radius:10px}.photo-link .photo{transition:transform .15s ease}.photo-link:hover .photo{transform:scale(1.02)}
+.admin-user-list li{padding:9px 2px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:12px}.admin-user-list small{color:#64748b;display:block}
+#userForm small{font-weight:400;color:#64748b}
+.admin-user-list li[data-role="ospite"]{transition:background .12s ease}.admin-user-list li[data-role="ospite"]:hover{background:#eff6ff}
+.guest-map-section{border-top:1px solid #cbd5e1;margin-top:14px;padding-top:10px}.guest-map-name{padding:0!important;min-height:0!important;border:0!important;background:transparent!important;color:#0f172a!important;box-shadow:none!important;text-align:left;font-weight:650}.guest-map-name:hover{text-decoration:underline}
+.access-dialog{width:min(980px,96vw)}.access-layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(230px,.7fr);gap:12px;margin:12px 0}
+#accessMap{height:360px;min-height:280px;border-radius:10px;overflow:hidden}.access-pin-list{list-style:none;padding:0;margin:0;max-height:360px;overflow:auto;border:1px solid #cbd5e1;border-radius:10px}
+.access-pin-list li{padding:8px 10px;border-bottom:1px solid #e2e8f0}.access-pin-list label{display:flex;align-items:flex-start;gap:8px;font-weight:500}.access-pin-list input{width:auto;margin-top:3px}.access-pin-list small{display:block;color:#64748b;font-weight:400;margin-top:2px}
+.access-pin-marker{background:transparent;border:0}.access-marker{display:grid;place-items:center;width:30px;height:30px;background:var(--pin-color);color:white;border:2px solid white;border-radius:50%;box-shadow:0 1px 5px #0f172a88;font-size:17px}.access-marker.selected{outline:3px solid #2563eb;outline-offset:1px}
+@media(max-width:800px){.map-layout{grid-template-columns:minmax(0,1fr) 220px;gap:8px}.people-panel{padding:10px}}
+@media(max-width:600px){.map-layout{grid-template-columns:minmax(0,1fr)}.people-panel{height:auto;min-height:0;max-height:230px;padding:12px}.map-layout #map{order:0}.people-panel{order:1}}
+@media(max-width:650px){.access-layout{grid-template-columns:minmax(0,1fr)}#accessMap{height:260px}.access-pin-list{max-height:240px}}

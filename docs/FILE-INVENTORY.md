@@ -1,0 +1,24 @@
+# Inventario
+
+- `README.md`
+- `config/.htaccess`
+- `config/config.example.php`
+- `database/install.sql`
+- `database/upgrade-v1.3.sql`
+- `database/upgrade-v1.4.sql`
+- `docs/DECISIONI.md`
+- `docs/INSTALL-ARUBA.md`
+- `public/.htaccess`
+- `public/api/index.php`
+- `public/assets/app.js`
+- `public/assets/config.js`
+- `public/assets/style.css`
+- `public/assets/style-extra.css`
+- `public/index.html`
+- `public/manifest.webmanifest`
+- `public/sw.js`
+- `mobile/package.json`
+- `mobile/capacitor.config.json`
+- `mobile/native-entry.js`
+- `mobile/scripts/build-web.mjs`
+- `mobile/ANDROID-SETUP.md`
