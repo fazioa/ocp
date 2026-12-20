@@ -1,4 +1,4 @@
-# Wrapper mobile Osservazione
+# Wrapper mobile OCP
 
 Il wrapper Capacitor abilita il plugin `@capacitor-community/background-geolocation` su Android e iOS. In Android viene mostrata una notifica persistente durante la condivisione; iOS mostra l'indicatore di localizzazione di sistema. Le autorizzazioni e le politiche di risparmio energetico possono comunque limitare gli aggiornamenti.
 

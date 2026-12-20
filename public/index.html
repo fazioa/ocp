@@ -9,10 +9,10 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="./assets/style.css">
   <link rel="stylesheet" href="./assets/style-extra.css">
-  <title>Osservazione – Mappa operativa</title>
+  <title>OCP – Mappa operativa</title>
 </head>
 <body>
-<header class="topbar"><strong>Osservazione</strong><span id="who"></span><button id="profileBtn" class="secondary hidden" type="button">La mia icona</button><button id="logoutBtn" class="secondary hidden">Esci</button></header>
+<header class="topbar"><strong>OCP</strong><span id="who"></span><button id="profileBtn" class="secondary hidden" type="button">La mia icona</button><button id="logoutBtn" class="secondary hidden">Esci</button></header>
 <main>
 <section id="loginPanel" class="panel login">
   <h1>Accesso</h1>
@@ -66,21 +66,84 @@
   <p>La scelta appare accanto al tuo nome e sulla mappa.</p>
   <div id="iconPicker" class="icon-picker" role="group" aria-label="Icone disponibili"></div>
 </dialog>
-<dialog id="usersDialog">
-  <form method="dialog" class="dialog-head"><h2>Gestione utenti</h2><button class="close" aria-label="Chiudi">×</button></form>
-  <form id="userForm">
-    <h3>Nuovo utente</h3>
-    <label>Nome<input id="userName" maxlength="100" required></label>
-    <label>Email<input id="userEmail" type="email" maxlength="190" required></label>
-    <label>Tipo di account<select id="userRole"><option value="operatore">Operatore</option><option value="ospite">Ospite</option><option value="ufficio">Ufficio</option><option value="admin">Admin</option></select></label>
-    <p id="guestRoleHelp" class="hint hidden">L'ospite vede solo i pin che gli assegni e non condivide la posizione.</p>
-    <label>Password iniziale<input id="userPassword" type="password" minlength="12" autocomplete="new-password" required><small>Almeno 12 caratteri; comunicala all'utente con un canale sicuro.</small></label>
-    <button type="submit">Crea utente</button>
-    <p id="userFormMessage" class="error" role="status"></p>
+<dialog id="usersDialog" class="users-dialog">
+  <form method="dialog" class="dialog-head"><h2>Amministrazione</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <div class="admin-tabs" role="tablist" aria-label="Sezioni amministrazione">
+    <button type="button" class="admin-tab active" data-admin-tab="users" role="tab" aria-selected="true">Utenti</button>
+    <button type="button" class="admin-tab" data-admin-tab="audit" role="tab" aria-selected="false">Registro audit</button>
+    <button type="button" class="admin-tab" data-admin-tab="retention" role="tab" aria-selected="false">Retention</button>
+  </div>
+  <section id="adminTabUsers" class="admin-tab-panel">
+    <details id="newUserDetails" class="new-user-details">
+      <summary>+ Nuovo utente</summary>
+      <form id="userForm">
+        <label>Nome<input id="userName" maxlength="100" required></label>
+        <label>Email<input id="userEmail" type="email" maxlength="190" required></label>
+        <label>Tipo di account<select id="userRole"><option value="operatore">Operatore</option><option value="ospite">Ospite</option><option value="ufficio">Ufficio</option><option value="admin">Admin</option></select></label>
+        <p id="guestRoleHelp" class="hint hidden">L'ospite vede solo i pin che gli assegni e non condivide la posizione.</p>
+        <label>Password iniziale<input id="userPassword" type="password" minlength="12" autocomplete="new-password" required><small>Almeno 12 caratteri; comunicala all'utente con un canale sicuro.</small></label>
+        <button type="submit">Crea utente</button>
+        <p id="userFormMessage" class="error" role="status"></p>
+      </form>
+    </details>
+    <h3>Account esistenti</h3>
+    <p class="hint">Per un ospite usa “Pin visibili” per cambiare l'accesso. Passando il mouse sul suo nome, i pin non autorizzati vengono attenuati sulla mappa.</p>
+    <ul id="adminUserList" class="admin-user-list"><li>Caricamento…</li></ul>
+  </section>
+  <section id="adminTabAudit" class="admin-tab-panel hidden">
+    <div class="audit-filters">
+      <select id="auditActionFilter" aria-label="Filtra per azione"><option value="">Tutte le azioni</option></select>
+      <select id="auditUserFilter" aria-label="Filtra per utente"><option value="">Tutti gli utenti</option></select>
+      <input id="auditSearch" type="search" placeholder="Cerca nei dettagli o oggetto…" aria-label="Cerca nel registro audit">
+      <select id="auditLimit" aria-label="Numero massimo righe"><option value="50">50 righe</option><option value="100" selected>100 righe</option><option value="200">200 righe</option></select>
+      <button type="button" id="auditRefreshBtn" class="secondary">Aggiorna</button>
+    </div>
+    <ul id="auditLogList" class="audit-log-list"><li>Seleziona per caricare…</li></ul>
+  </section>
+  <section id="adminTabRetention" class="admin-tab-panel hidden">
+    <p id="retentionSchemaWarning" class="error hidden"></p>
+    <p class="hint">Configura i giorni di conservazione automatica approvati dal titolare del trattamento. Imposta <b>0</b> per disabilitare la cancellazione automatica di una tabella.</p>
+    <form id="retentionForm" class="retention-form">
+      <div class="retention-grid">
+        <label>Storico posizioni (giorni)<input id="retentionPosDays" type="number" min="0" max="3650" required><small>Tabella <code>position_log</code> (0 = disattivato)</small></label>
+        <label>Registro audit (giorni)<input id="retentionAuditDays" type="number" min="0" max="3650" required><small>Tabella <code>audit_logs</code> (0 = disattivato)</small></label>
+        <label>Tentativi login falliti (giorni)<input id="retentionLoginDays" type="number" min="1" max="365" required><small>Tabella <code>login_attempts</code> (1-365)</small></label>
+        <label>Token scaduti (giorni dopo scadenza)<input id="retentionTokenDays" type="number" min="0" max="365" required><small>Tabella <code>auth_tokens</code> (0 = disattivato)</small></label>
+      </div>
+      <label class="checkbox-row"><input id="retentionAutoEnabled" type="checkbox"><span>Esecuzione automatica periodica attiva</span></label>
+      <div class="actions">
+        <button type="submit">Salva impostazioni</button>
+        <button type="button" id="runRetentionBtn" class="warning">Esegui pulizia ora</button>
+      </div>
+      <p id="retentionMessage" class="error" role="status"></p>
+    </form>
+    <div id="retentionStats" class="retention-stats"></div>
+  </section>
+</dialog>
+<dialog id="userEditDialog">
+  <form id="userEditForm">
+    <div class="dialog-head"><h2>Modifica utente</h2><button type="button" class="close" id="closeUserEdit" aria-label="Chiudi">×</button></div>
+    <label>Nome<input id="editUserName" maxlength="100" required></label>
+    <label>Email<input id="editUserEmail" type="email" maxlength="190" required></label>
+    <label>Tipo di account<select id="editUserRole"><option value="operatore">Operatore</option><option value="ospite">Ospite</option><option value="ufficio">Ufficio</option><option value="admin">Admin</option></select></label>
+    <label class="checkbox-row"><input id="editUserActive" type="checkbox"><span>Account attivo</span></label>
+    <p id="userEditSelfHint" class="hint hidden">Non puoi disattivare o cambiare ruolo al tuo account.</p>
+    <p id="userEditMessage" class="error" role="status"></p>
+    <div class="actions"><button type="submit">Salva modifiche</button><button type="button" class="secondary" id="cancelUserEdit">Annulla</button></div>
   </form>
-  <h3>Account esistenti</h3>
-  <p class="hint">Per un ospite usa “Pin visibili” per cambiare l'accesso. Passando il mouse sul suo nome, i pin non autorizzati vengono attenuati sulla mappa.</p>
-  <ul id="adminUserList" class="admin-user-list"><li>Caricamento…</li></ul>
+</dialog>
+<dialog id="passwordDialog">
+  <form id="passwordForm">
+    <div class="dialog-head"><h2 id="passwordDialogHeading">Reimposta password</h2><button type="button" class="close" id="closePasswordReset" aria-label="Chiudi">×</button></div>
+    <p class="hint">Tutte le sessioni attive dell'utente verranno revocate al salvataggio.</p>
+    <label>Nuova password<input id="resetPasswordInput" type="password" minlength="12" maxlength="255" autocomplete="new-password" required><small>Almeno 12 caratteri; comunicala all'utente con un canale sicuro.</small></label>
+    <div class="actions compact-actions">
+      <button type="button" id="toggleResetPasswordBtn" class="secondary">Mostra</button>
+      <button type="button" id="generatePasswordBtn" class="secondary">Genera casuale</button>
+    </div>
+    <p id="passwordFormMessage" class="error" role="status"></p>
+    <div class="actions"><button type="submit">Salva nuova password</button><button type="button" class="secondary" id="cancelPasswordReset">Annulla</button></div>
+  </form>
 </dialog>
 <dialog id="accessDialog" class="access-dialog">
   <form method="dialog" class="dialog-head"><h2 id="accessHeading">Pin visibili all'ospite</h2><button class="close" aria-label="Chiudi">×</button></form>

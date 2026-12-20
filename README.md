@@ -1,6 +1,6 @@
-# Osservazione – PWA per servizi sul campo
+# OCP – PWA per servizi sul campo
 
-Versione 1.4 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
+Versione 1.6 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 
 ## Struttura
 
@@ -8,6 +8,8 @@ Versione 1.4 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 - `config/config.example.php`: configurazione da copiare fuori dalla web root.
 - `database/install.sql`: schema MySQL.
 - `database/upgrade-v1.4.sql`: migrazione per ospiti e accesso ai pin.
+- `database/upgrade-v1.5.sql`: migrazione per eliminazione utenti con storico e tabella `app_settings` per la retention.
+- `scripts/retention.php`: script CLI opzionale per eseguire la pulizia retention da cron.
 - `docs/DECISIONI.md`: decisioni e limiti noti.
 - `docs/INSTALL-ARUBA.md`: installazione senza SSH/Composer.
 - `public/api/index.php`: API REST JSON.
@@ -17,7 +19,7 @@ L'app può essere pubblicata sia alla radice di un sottodominio (per esempio `ht
 
 ## Sviluppo con Visual Studio 2026 Community
 
-Aprire la cartella `osservazione-pwa` con **File > Apri > Cartella**. Non serve una soluzione `.sln`: il progetto è una PWA con backend PHP, non un'applicazione .NET. È possibile aggiungere estensioni PHP/JavaScript, usare il terminale integrato e configurare un server PHP locale.
+Aprire la cartella `ocp` con **File > Apri > Cartella**. Non serve una soluzione `.sln`: il progetto è una PWA con backend PHP, non un'applicazione .NET. È possibile aggiungere estensioni PHP/JavaScript, usare il terminale integrato e configurare un server PHP locale.
 
 Per test locale: PHP 8.1+ con estensioni PDO MySQL, fileinfo, GD e mbstring; MySQL/MariaDB. Configurare il virtual host affinché punti a `public/`, oppure usare un ambiente locale PHP/MySQL.
 
@@ -46,9 +48,11 @@ Principali rotte:
 - `GET /pins/{id}/comments`, `POST /pins/{id}/comments`
 - `POST /pins/{id}/photos`, `GET /photos/{id}`
 - `POST /shift/start`, `POST /shift/end`, `POST /position`, `GET /positions`
-- `GET/POST/PUT /users` e `PUT /users/{id}/password` (admin)
+- `GET/POST/PUT/DELETE /users` e `PUT /users/{id}/password` (admin)
 - `GET/PUT /users/{id}/pins` (admin, assegnazione dei pin visibili a un ospite)
-- `GET /users/audit` (admin, ultimi 100 eventi; massimo 200)
+- `GET /users/audit` (admin, fino a 200 eventi con filtri `azione`, `user_id`, `q`)
+- `GET/PUT /maintenance/retention` e `POST /maintenance/retention/run` (admin, configurazione ed esecuzione pulizia)
+- `POST /cron/retention` (opzionale con header `X-Cron-Token` configurato)
 
 Il login limita i tentativi per IP e indirizzo email (valori in `config.php`), con un intervallo massimo di 15 minuti per default. Il database deve includere le tabelle `login_attempts` e `audit_logs`. Le sessioni vengono revocate quando un amministratore modifica un account o reimposta la password. Configurare `app.audit_hash_key` con una chiave casuale segreta di almeno 32 caratteri.
 
@@ -58,7 +62,7 @@ L'API recupera il bearer token anche da `HTTP_AUTHORIZATION` e `REDIRECT_HTTP_AU
 
 Questa è una base applicativa funzionante da collaudare e completare nel contesto reale. Prima di trattare dati operativi o personali:
 - eseguire test di sicurezza, autorizzazioni e concorrenza;
-- l'interfaccia admin consente creazione account e assegnazione pin agli ospiti; modifica utenti, reset password e consultazione audit restano disponibili solo via API;
+- l'interfaccia admin consente gestione utenti (creazione, modifica, disabilitazione/riattivazione, eliminazione), reset password, assegnazione pin agli ospiti, consultazione del registro audit con filtri e gestione della retention automatica; configurare i periodi di conservazione approvati prima dell'uso reale;
 - definire e implementare autenticazione a due fattori e durata sessioni prima dell'uso reale;
 - definire informativa, base giuridica, tempi di conservazione, procedure di cancellazione e ruoli;
 - verificare con il consulente del lavoro/legale gli adempimenti dell'art. 4 L. 300/1970 e GDPR;

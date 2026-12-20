@@ -50,11 +50,11 @@ CREATE TABLE pins (
  stato ENUM('attivo','chiuso') NOT NULL DEFAULT 'attivo',
  icona VARCHAR(32) NOT NULL DEFAULT 'pin',
  colore CHAR(7) NOT NULL DEFAULT '#dc2626',
- creato_da INT NOT NULL,
+ creato_da INT NULL,
  creato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  modificato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
  INDEX(modificato_il),
- FOREIGN KEY (creato_da) REFERENCES users(id)
+ CONSTRAINT fk_pins_creato_da FOREIGN KEY (creato_da) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE guest_pin_access (
@@ -71,33 +71,33 @@ CREATE TABLE pin_photos (
  file VARCHAR(255) NOT NULL,
  didascalia VARCHAR(255) NULL,
  scattata_il DATETIME NULL,
- caricata_da INT NOT NULL,
+ caricata_da INT NULL,
  data DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY (pin_id) REFERENCES pins(id) ON DELETE CASCADE,
- FOREIGN KEY (caricata_da) REFERENCES users(id)
+ CONSTRAINT fk_pin_photos_caricata_da FOREIGN KEY (caricata_da) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE pin_comments (
  id INT AUTO_INCREMENT PRIMARY KEY,
  pin_id INT NOT NULL,
- user_id INT NOT NULL,
+ user_id INT NULL,
  testo TEXT NOT NULL,
  data DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX(pin_id,data),
  FOREIGN KEY (pin_id) REFERENCES pins(id) ON DELETE CASCADE,
- FOREIGN KEY (user_id) REFERENCES users(id)
+ CONSTRAINT fk_pin_comments_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE pin_moves (
  id INT AUTO_INCREMENT PRIMARY KEY,
  pin_id INT NOT NULL,
- user_id INT NOT NULL,
+ user_id INT NULL,
  lat_old DECIMAL(9,6) NOT NULL, lng_old DECIMAL(9,6) NOT NULL,
  lat_new DECIMAL(9,6) NOT NULL, lng_new DECIMAL(9,6) NOT NULL,
  data DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX(pin_id,data),
  FOREIGN KEY (pin_id) REFERENCES pins(id),
- FOREIGN KEY (user_id) REFERENCES users(id)
+ CONSTRAINT fk_pin_moves_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE shifts (
@@ -106,7 +106,7 @@ CREATE TABLE shifts (
  inizio DATETIME NOT NULL,
  fine DATETIME NULL,
  INDEX(user_id,fine),
- FOREIGN KEY (user_id) REFERENCES users(id)
+ CONSTRAINT fk_shifts_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE positions (
@@ -125,5 +125,12 @@ CREATE TABLE position_log (
  lng DECIMAL(9,6) NOT NULL,
  data DATETIME NOT NULL,
  INDEX(user_id,data),
+ INDEX(data),
  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE app_settings (
+ chiave VARCHAR(64) PRIMARY KEY,
+ valore TEXT NULL,
+ aggiornato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

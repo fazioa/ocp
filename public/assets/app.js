@@ -5,6 +5,7 @@ let token = sessionStorage.getItem('obs_token') || '';
 let me = null, map = null, pinLayer = null, userLayer = null, baseLayer = null, satelliteLayer = null;
 let pins = new Map(), editMode = false, editTimer = null, shiftActive = false, gpsWatch = null, nativeGpsWatch = null, wakeLockSentinel = null, nativeGpsSequence = 0, pollTimer = null;
 let accessMap=null, accessLayer=null, accessPins=[], accessSelected=new Set(), accessUserId=null, hoverDeniedPinIds=null, hoverGuestId=null;
+let adminUsersCache=[], editUserId=null, passwordUserId=null, activeAdminTab='users';
 const iconInfo = id => window.APP_ICONS.find(x=>x.id===id) || window.APP_ICONS[0];
 const safeColor = color => /^#[0-9a-f]{6}$/i.test(String(color||'')) ? String(color) : '#dc2626';
 const displayDateTime = (value,fallback='Data e ora non disponibili') => {if(!value)return fallback;const [d,t='']=String(value).split(' ');return `${d.split('-').reverse().join('/')} ${t.slice(0,5)}`.trim();};
@@ -64,16 +65,262 @@ function fillPinIconChoices(){
 function fillUserIconPicker(){
   $('iconPicker').innerHTML=window.APP_ICONS.map(i=>`<button type="button" class="icon-choice ${me?.icona===i.id?'selected':''}" data-icon="${esc(i.id)}"><span class="glyph">${esc(i.glyph)}</span><small>${esc(i.label)}</small></button>`).join('');
 }
+const AUDIT_LABELS = {
+  login: 'Accesso',
+  login_fallito: 'Accesso fallito',
+  logout: 'Disconnessione',
+  icona_utente_modificata: 'Icona utente modificata',
+  pin_creato: 'Pin creato',
+  pin_modificato: 'Pin modificato',
+  pin_spostato: 'Pin spostato',
+  commento_creato: 'Commento creato',
+  foto_caricata: 'Foto caricata',
+  turno_iniziato: 'Turno iniziato',
+  turno_terminato: 'Turno terminato',
+  utente_creato: 'Utente creato',
+  utente_modificato: 'Utente modificato',
+  utente_eliminato: 'Utente eliminato',
+  password_reimpostata: 'Password reimpostata',
+  permessi_pin_ospite_modificati: 'Permessi pin ospite',
+  retention_configurata: 'Retention configurata',
+  retention_eseguita: 'Retention eseguita',
+  retention_automatica: 'Retention automatica',
+  retention_cron: 'Retention cron',
+};
+const auditActionLabel = a => AUDIT_LABELS[a] || a;
+function renderUserActions(u){
+  const isSelf=Number(u.id)===Number(me?.id);
+  const active=Number(u.attivo)===1;
+  return [
+    u.ruolo==='ospite'?`<button type="button" class="secondary guest-access-button" data-access-user="${u.id}">Pin visibili</button>`:'',
+    `<button type="button" class="secondary" data-edit-user="${u.id}">Modifica</button>`,
+    `<button type="button" class="secondary" data-password-user="${u.id}">Password</button>`,
+    !isSelf?`<button type="button" class="secondary" data-toggle-user="${u.id}">${active?'Disabilita':'Riattiva'}</button>`:'',
+    !isSelf?`<button type="button" class="danger" data-delete-user="${u.id}">Elimina</button>`:'',
+  ].filter(Boolean).join('');
+}
+function syncAuditUserSelect(){
+  const sel=$('auditUserFilter'); if(!sel)return;
+  const cur=sel.value;
+  sel.innerHTML='<option value="">Tutti gli utenti</option>'+adminUsersCache.map(u=>`<option value="${u.id}">${esc(u.nome)} (${esc(roleLabel(u.ruolo))})</option>`).join('');
+  if([...sel.options].some(o=>o.value===cur))sel.value=cur;
+}
 async function loadAdminUsers(){
   try{
     const r=await api('/users');
-    $('adminUserList').innerHTML=(r.items||[]).map(u=>`<li data-user-id="${u.id}" data-role="${esc(u.ruolo)}"><span><b>${esc(u.nome)}</b><small>${esc(u.email)} · ${roleLabel(u.ruolo)}${Number(u.attivo)?'':' · Disattivato'}</small></span>${u.ruolo==='ospite'?`<button type="button" class="secondary guest-access-button" data-access-user="${u.id}">Pin visibili</button>`:''}</li>`).join('')||'<li>Nessun utente</li>';
+    adminUsersCache=r.items||[];
+    syncAuditUserSelect();
+    $('adminUserList').innerHTML=adminUsersCache.map(u=>{
+      const isSelf=Number(u.id)===Number(me?.id);
+      const active=Number(u.attivo)===1;
+      const badge=active?'<span class="badge badge-active">Attivo</span>':'<span class="badge badge-disabled">Disabilitato</span>';
+      const selfBadge=isSelf?'<span class="badge badge-self">Tu</span>':'';
+      return `<li data-user-id="${u.id}" data-role="${esc(u.ruolo)}"><span class="admin-user-info"><b>${esc(u.nome)}</b>${selfBadge}${badge}<small>${esc(u.email)} · ${roleLabel(u.ruolo)} · Creato: ${esc(displayDateTime(u.creato_il,''))}</small></span><span class="user-actions">${renderUserActions(u)}</span></li>`;
+    }).join('')||'<li>Nessun utente</li>';
     $('adminUserList').querySelectorAll('[data-access-user]').forEach(b=>b.addEventListener('click',()=>openAccessEditor(Number(b.dataset.accessUser))));
+    $('adminUserList').querySelectorAll('[data-edit-user]').forEach(b=>b.addEventListener('click',()=>openUserEdit(Number(b.dataset.editUser))));
+    $('adminUserList').querySelectorAll('[data-password-user]').forEach(b=>b.addEventListener('click',()=>openPasswordReset(Number(b.dataset.passwordUser))));
+    $('adminUserList').querySelectorAll('[data-toggle-user]').forEach(b=>b.addEventListener('click',()=>toggleUserActive(Number(b.dataset.toggleUser))));
+    $('adminUserList').querySelectorAll('[data-delete-user]').forEach(b=>b.addEventListener('click',()=>deleteUser(Number(b.dataset.deleteUser))));
     $('adminUserList').querySelectorAll('li[data-role="ospite"]').forEach(li=>{
       li.addEventListener('pointerenter',()=>{hoverGuestId=Number(li.dataset.userId);previewGuestPins(hoverGuestId);});
       li.addEventListener('pointerleave',clearGuestPreview);
     });
   }catch(err){$('adminUserList').innerHTML=`<li class="error">${esc(err.message)}</li>`;}
+}
+function openUserEdit(id){
+  const u=adminUsersCache.find(x=>Number(x.id)===id); if(!u)return;
+  const isSelf=id===Number(me?.id);
+  editUserId=id;
+  $('editUserName').value=u.nome||'';
+  $('editUserEmail').value=u.email||'';
+  $('editUserRole').value=u.ruolo||'operatore';
+  $('editUserActive').checked=Number(u.attivo)===1;
+  $('editUserRole').disabled=isSelf;
+  $('editUserActive').disabled=isSelf;
+  $('userEditSelfHint').classList.toggle('hidden',!isSelf);
+  $('userEditMessage').textContent='';
+  $('userEditDialog').showModal();
+}
+async function saveUserEdit(e){
+  e.preventDefault(); if(!editUserId)return;
+  $('userEditMessage').textContent='';
+  const body={
+    nome:$('editUserName').value.trim(),
+    email:$('editUserEmail').value.trim(),
+    ruolo:$('editUserRole').value,
+    attivo:$('editUserActive').checked?1:0,
+  };
+  try{
+    await api(`/users/${editUserId}`,{method:'PUT',body:JSON.stringify(body)});
+    if(editUserId===Number(me?.id)){
+      me.nome=body.nome; me.email=body.email;
+      $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
+    }
+    $('userEditDialog').close();
+    await loadAdminUsers();
+    await refresh();
+    toast('Utente aggiornato');
+  }catch(err){$('userEditMessage').textContent=err.message;}
+}
+async function toggleUserActive(id){
+  const u=adminUsersCache.find(x=>Number(x.id)===id); if(!u)return;
+  const nextActive=Number(u.attivo)?0:1;
+  if(!nextActive && !window.confirm(`Disabilitare l'account "${u.nome}"?\n\nLe sessioni attive e l'eventuale turno aperto verranno chiusi.`))return;
+  try{
+    await api(`/users/${id}`,{method:'PUT',body:JSON.stringify({nome:u.nome,email:u.email,ruolo:u.ruolo,attivo:nextActive})});
+    await loadAdminUsers();
+    await refresh();
+    toast(nextActive?'Utente riattivato':'Utente disabilitato');
+  }catch(err){toast(err.message);}
+}
+async function deleteUser(id){
+  const u=adminUsersCache.find(x=>Number(x.id)===id); if(!u)return;
+  if(!window.confirm(`Eliminare definitivamente l'utente "${u.nome}" (${u.email})?\n\nL'account e i suoi turni saranno rimossi. Eventuali pin, foto, commenti e log storici resteranno conservati senza autore collegato.`))return;
+  try{
+    await api(`/users/${id}`,{method:'DELETE'});
+    await loadAdminUsers();
+    await refresh();
+    toast('Utente eliminato');
+  }catch(err){toast(err.message);}
+}
+function openPasswordReset(id){
+  const u=adminUsersCache.find(x=>Number(x.id)===id); if(!u)return;
+  passwordUserId=id;
+  $('passwordDialogHeading').textContent=`Reimposta password · ${u.nome}`;
+  const inp=$('resetPasswordInput');
+  inp.value=''; inp.type='password';
+  $('toggleResetPasswordBtn').textContent='Mostra';
+  $('passwordFormMessage').textContent='';
+  $('passwordDialog').showModal();
+}
+function generateRandomPassword(len=16){
+  const chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_';
+  const buf=new Uint32Array(len);
+  crypto.getRandomValues(buf);
+  return Array.from(buf,v=>chars[v%chars.length]).join('');
+}
+async function savePasswordReset(e){
+  e.preventDefault(); if(!passwordUserId)return;
+  $('passwordFormMessage').textContent='';
+  const password=$('resetPasswordInput').value;
+  try{
+    const r=await api(`/users/${passwordUserId}/password`,{method:'PUT',body:JSON.stringify({password})});
+    $('passwordDialog').close();
+    if(r.self_revoked){
+      toast('Password aggiornata. Effettua di nuovo l\'accesso.');
+      await logout();
+      return;
+    }
+    toast('Password reimpostata e sessioni revocate');
+  }catch(err){$('passwordFormMessage').textContent=err.message;}
+}
+function formatAuditDetails(raw){
+  if(!raw)return '';
+  try{
+    const obj=typeof raw==='string'?JSON.parse(raw):raw;
+    if(!obj||typeof obj!=='object'||!Object.keys(obj).length)return '';
+    return JSON.stringify(obj);
+  }catch{return String(raw);}
+}
+async function loadAuditLogs(){
+  const list=$('auditLogList');
+  list.innerHTML='<li>Caricamento…</li>';
+  try{
+    const params=new URLSearchParams();
+    params.set('limit',$('auditLimit').value||'100');
+    const action=$('auditActionFilter').value; if(action)params.set('azione',action);
+    const uid=$('auditUserFilter').value; if(uid)params.set('user_id',uid);
+    const q=$('auditSearch').value.trim(); if(q)params.set('q',q);
+    const r=await api(`/users/audit?${params.toString()}`);
+    const sel=$('auditActionFilter'), cur=sel.value;
+    sel.innerHTML='<option value="">Tutte le azioni</option>'+(r.actions||[]).map(a=>`<option value="${esc(a)}">${esc(auditActionLabel(a))} (${esc(a)})</option>`).join('');
+    if([...sel.options].some(o=>o.value===cur))sel.value=cur;
+    const items=r.items||[];
+    list.innerHTML=items.map(a=>{
+      const actor=a.utente?esc(a.utente):(a.user_id?`Utente #${a.user_id}`:'Sistema / Utente eliminato');
+      const target=a.tipo_oggetto?`${esc(a.tipo_oggetto)}${a.oggetto_id?` #${a.oggetto_id}`:''}`:'—';
+      const details=formatAuditDetails(a.dettagli);
+      const ipShort=a.ip_hash?`<span title="IP hash: ${esc(a.ip_hash)}">IP: ${esc(String(a.ip_hash).slice(0,10))}…</span>`:'';
+      return `<li><div class="audit-row-head"><span class="audit-action-badge" title="${esc(a.azione)}">${esc(auditActionLabel(a.azione))}</span><span>${esc(displayDateTime(a.data))}</span></div><div class="audit-meta"><span><b>Utente:</b> ${actor}</span><span><b>Oggetto:</b> ${target}</span>${ipShort}</div>${details?`<div class="audit-details">${esc(details)}</div>`:''}</li>`;
+    }).join('')||'<li>Nessun evento corrispondente ai filtri.</li>';
+  }catch(err){list.innerHTML=`<li class="error">${esc(err.message)}</li>`;}
+}
+function renderRetentionStats(settings, stats){
+  const el=$('retentionStats'); if(!el)return;
+  const labels={
+    position_log:'Storico posizioni (position_log)',
+    audit_logs:'Registro audit (audit_logs)',
+    login_attempts:'Tentativi login (login_attempts)',
+    auth_tokens_expired:'Token scaduti (auth_tokens)',
+  };
+  const cards=Object.entries(labels).map(([k,label])=>{
+    const st=stats?.[k]||{total:0,oldest:null};
+    return `<div class="retention-stat-card"><strong>${esc(label)}</strong><div>Record: <b>${Number(st.total||0)}</b></div><small>Più vecchio: ${esc(displayDateTime(st.oldest,'Nessuno'))}</small></div>`;
+  }).join('');
+  const lastRun=settings?.last_run_at?displayDateTime(settings.last_run_at):'Mai eseguita';
+  const sum=settings?.last_summary?Object.entries(settings.last_summary).map(([k,v])=>`${k}: ${v}`).join(', '):'—';
+  el.innerHTML=`<h4>Stato archivio</h4><p class="hint">Ultima pulizia: <b>${esc(lastRun)}</b> · Rimossi: ${esc(sum)}</p><div class="retention-stat-grid">${cards}</div>`;
+}
+async function loadRetention(){
+  $('retentionMessage').textContent='';
+  try{
+    const r=await api('/maintenance/retention');
+    const s=r.settings||{};
+    $('retentionPosDays').value=s.position_log_days??0;
+    $('retentionAuditDays').value=s.audit_logs_days??0;
+    $('retentionLoginDays').value=s.login_attempts_days??1;
+    $('retentionTokenDays').value=s.auth_tokens_expired_days??1;
+    $('retentionAutoEnabled').checked=!!s.auto_enabled;
+    const warn=$('retentionSchemaWarning');
+    const ready=!!s.schema_ready;
+    warn.classList.toggle('hidden',ready);
+    warn.textContent=ready?'':'Tabella app_settings non trovata: esegui database/upgrade-v1.5.sql per salvare le impostazioni da interfaccia.';
+    $('retentionForm').querySelector('button[type="submit"]').disabled=!ready;
+    renderRetentionStats(s,r.stats);
+  }catch(err){$('retentionMessage').textContent=err.message;}
+}
+async function saveRetention(e){
+  e.preventDefault(); $('retentionMessage').textContent='';
+  const body={
+    position_log_days:Number($('retentionPosDays').value),
+    audit_logs_days:Number($('retentionAuditDays').value),
+    login_attempts_days:Number($('retentionLoginDays').value),
+    auth_tokens_expired_days:Number($('retentionTokenDays').value),
+    auto_enabled:$('retentionAutoEnabled').checked,
+  };
+  try{
+    const r=await api('/maintenance/retention',{method:'PUT',body:JSON.stringify(body)});
+    renderRetentionStats(r.settings,r.stats);
+    $('retentionMessage').textContent='Impostazioni salvate.';
+    toast('Impostazioni di retention salvate');
+  }catch(err){$('retentionMessage').textContent=err.message;}
+}
+async function runRetentionNow(){
+  if(!window.confirm('Eseguire subito la pulizia dei dati oltre i giorni di retention configurati?'))return;
+  $('retentionMessage').textContent='';
+  try{
+    const r=await api('/maintenance/retention/run',{method:'POST'});
+    renderRetentionStats(r.settings,r.stats);
+    const del=r.result?.deleted||{};
+    const total=Object.values(del).reduce((a,b)=>a+Number(b||0),0);
+    $('retentionMessage').textContent=`Pulizia completata (${total} record rimossi).`;
+    toast(`Pulizia retention completata (${total} record rimossi)`);
+  }catch(err){$('retentionMessage').textContent=err.message;}
+}
+function setAdminTab(tab){
+  activeAdminTab=tab;
+  document.querySelectorAll('.admin-tab').forEach(b=>{
+    const on=b.dataset.adminTab===tab;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected',on?'true':'false');
+  });
+  $('adminTabUsers').classList.toggle('hidden',tab!=='users');
+  $('adminTabAudit').classList.toggle('hidden',tab!=='audit');
+  $('adminTabRetention').classList.toggle('hidden',tab!=='retention');
+  if(tab==='users')loadAdminUsers();
+  else if(tab==='audit')loadAuditLogs();
+  else if(tab==='retention')loadRetention();
 }
 async function previewGuestPins(id){
   try{const r=await api(`/users/${id}/pins`);if(hoverGuestId!==id)return;hoverDeniedPinIds=new Set((r.allowed||[]).map(Number));pinLayer.clearLayers();drawPins([...pins.values()]);}
@@ -228,7 +475,7 @@ function startGps() {
     const sequence=++nativeGpsSequence;nativeGpsWatch='starting';
     Promise.resolve(window.ObsRequestLocationNotificationPermission?.()).catch(()=>{}).then(()=>window.ObsBackgroundGeolocation.addWatcher({
       requestPermissions:true,stale:false,distanceFilter:10,
-      backgroundTitle:'Osservazione: condivisione posizione attiva',
+      backgroundTitle:'OCP: condivisione posizione attiva',
       backgroundMessage:'La posizione viene condivisa durante il servizio.'
     },async(location,error)=>{
       if(error){console.warn('Background GPS',error);return;}
@@ -251,13 +498,39 @@ function acquireWakeLock(){if('wakeLock' in navigator&&!wakeLockSentinel&&docume
 function stopGps(){nativeGpsSequence++;if(gpsWatch!==null)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;if(nativeGpsWatch&&nativeGpsWatch!=='starting')window.ObsBackgroundGeolocation?.removeWatcher({id:nativeGpsWatch})?.catch(()=>{});nativeGpsWatch=null;if(wakeLockSentinel){wakeLockSentinel.release().catch(()=>{});wakeLockSentinel=null;}}
 $('loginForm').addEventListener('submit',login);
 $('logoutBtn').addEventListener('click',logout);
-$('usersBtn').addEventListener('click',async()=>{await loadAdminUsers();$('usersDialog').showModal();});
+$('usersBtn').addEventListener('click',()=>{setAdminTab('users');$('usersDialog').showModal();});
+document.querySelectorAll('.admin-tab').forEach(b=>b.addEventListener('click',()=>setAdminTab(b.dataset.adminTab)));
 $('userForm').addEventListener('submit',async e=>{
   e.preventDefault();$('userFormMessage').textContent='';
   const body={nome:$('userName').value.trim(),email:$('userEmail').value.trim(),ruolo:$('userRole').value,password:$('userPassword').value};
-  try{const r=await api('/users',{method:'POST',body:JSON.stringify(body)});$('userForm').reset();$('userRole').dispatchEvent(new Event('change'));await loadAdminUsers();$('userFormMessage').textContent='Utente creato.';if(body.ruolo==='ospite')await openAccessEditor(Number(r.id));}
+  try{const r=await api('/users',{method:'POST',body:JSON.stringify(body)});$('userForm').reset();$('userRole').dispatchEvent(new Event('change'));$('newUserDetails').open=false;await loadAdminUsers();$('userFormMessage').textContent='Utente creato.';toast('Utente creato');if(body.ruolo==='ospite')await openAccessEditor(Number(r.id));}
   catch(err){$('userFormMessage').textContent=err.message;}
 });
+$('userEditForm').addEventListener('submit',saveUserEdit);
+$('cancelUserEdit').addEventListener('click',()=>$('userEditDialog').close());
+$('closeUserEdit').addEventListener('click',()=>$('userEditDialog').close());
+$('passwordForm').addEventListener('submit',savePasswordReset);
+$('cancelPasswordReset').addEventListener('click',()=>$('passwordDialog').close());
+$('closePasswordReset').addEventListener('click',()=>$('passwordDialog').close());
+$('toggleResetPasswordBtn').addEventListener('click',()=>{
+  const inp=$('resetPasswordInput');
+  const show=inp.type==='password';
+  inp.type=show?'text':'password';
+  $('toggleResetPasswordBtn').textContent=show?'Nascondi':'Mostra';
+});
+$('generatePasswordBtn').addEventListener('click',()=>{
+  const inp=$('resetPasswordInput');
+  inp.value=generateRandomPassword(16);
+  inp.type='text';
+  $('toggleResetPasswordBtn').textContent='Nascondi';
+});
+$('auditRefreshBtn').addEventListener('click',loadAuditLogs);
+$('auditActionFilter').addEventListener('change',loadAuditLogs);
+$('auditUserFilter').addEventListener('change',loadAuditLogs);
+$('auditLimit').addEventListener('change',loadAuditLogs);
+$('auditSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadAuditLogs();}});
+$('retentionForm').addEventListener('submit',saveRetention);
+$('runRetentionBtn').addEventListener('click',runRetentionNow);
 $('userRole').addEventListener('change',()=>{$('guestRoleHelp').classList.toggle('hidden',$('userRole').value!=='ospite');});
 $('accessPinSearch').addEventListener('input',renderAccessPins);
 $('saveAccess').addEventListener('click',saveGuestPinAccess);

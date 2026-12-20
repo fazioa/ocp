@@ -63,7 +63,7 @@ echo 'Admin creato. Cancellare subito questo file.';
 - test su rete mobile e Wi-Fi.
 
 ## G. Cron e conservazione
-Pianificare dal pannello Aruba, se disponibile, uno script CLI/URL protetto che elimini `position_log` oltre il periodo approvato. Non impostare un periodo arbitrario: deve essere deciso e documentato dal titolare del trattamento. Lo script cron di cancellazione non è attivato automaticamente in questa versione.
+La retention è configurabile da interfaccia admin (`Gestione utenti > Retention`, salvata in `app_settings` dopo aver eseguito `database/upgrade-v1.5.sql`) oppure in `config/config.php` (`retention.*`). Quando `Esecuzione automatica periodica attiva` è abilitata e i giorni configurati sono `> 0`, l'API esegue automaticamente la pulizia in modo periodico (per default al massimo ogni 60 minuti). È inoltre disponibile la pulizia manuale da interfaccia, lo script CLI `scripts/retention.php` per cron di sistema e l'endpoint protetto `POST /api/cron/retention` (header `X-Cron-Token` configurato in `retention.cron_token` con almeno 32 caratteri). Non impostare un periodo arbitrario: deve essere deciso e documentato dal titolare del trattamento.
 
 ## Diagnostica
 - `500`: controllare error log PHP e percorso `config.php`.
@@ -76,3 +76,5 @@ Pianificare dal pannello Aruba, se disponibile, uno script CLI/URL protetto che 
 Le tabelle `login_attempts` e `audit_logs` sono necessarie per il rate limit e l'audit. Su un database già creato, eseguire solo i due `CREATE TABLE` corrispondenti in `database/install.sql` tramite phpMyAdmin prima di pubblicare la nuova API. Conservare prima un backup del database.
 
 Per aggiornare un database già alla versione 1.3, fare prima un backup ed eseguire una sola volta `database/upgrade-v1.4.sql`. La migrazione aggiunge il ruolo `ospite` e la tabella dei pin assegnati. In Gestione utenti, creando un ospite, si apre la schermata per assegnare i pin; l'ospite vede esclusivamente quelli assegnati e li può consultare in sola lettura. I permessi si possono riaprire dal pulsante “Pin visibili”.
+
+Per aggiornare un database dalla versione 1.4 alla 1.5, fare prima un backup ed eseguire una sola volta `database/upgrade-v1.5.sql`: abilita la cancellazione degli utenti preservando pin, foto, commenti e spostamenti storici, aggiunge l'indice `idx_position_log_data` e crea la tabella `app_settings` per la retention configurabile da interfaccia.

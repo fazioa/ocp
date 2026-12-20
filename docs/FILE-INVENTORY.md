@@ -6,6 +6,7 @@
 - `database/install.sql`
 - `database/upgrade-v1.3.sql`
 - `database/upgrade-v1.4.sql`
+- `database/upgrade-v1.5.sql`
 - `docs/DECISIONI.md`
 - `docs/INSTALL-ARUBA.md`
 - `public/.htaccess`
@@ -17,6 +18,7 @@
 - `public/index.html`
 - `public/manifest.webmanifest`
 - `public/sw.js`
+- `scripts/retention.php`
 - `mobile/package.json`
 - `mobile/capacitor.config.json`
 - `mobile/native-entry.js`

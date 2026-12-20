@@ -1,6 +1,6 @@
 {
-  "appId": "it.xorse.osservazione",
-  "appName": "Osservazione",
+  "appId": "it.xorse.ocp",
+  "appName": "OCP",
   "webDir": "www",
   "plugins": {
     "CapacitorHttp": {

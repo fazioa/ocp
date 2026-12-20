@@ -17,11 +17,16 @@ function authorizationHeader(): string {
   if(function_exists('getallheaders'))foreach(getallheaders() as $name=>$value)if(strcasecmp((string)$name,'Authorization')===0)return (string)$value;
   return '';
 }
-function user(PDO $db): array {
+function currentTokenHash(): ?string {
   $auth=authorizationHeader();
-  if(!preg_match('/^Bearer\s+([A-Fa-f0-9]{64})\s*$/i',$auth,$m)) out(401,['error'=>'Autenticazione richiesta']);
+  if(!preg_match('/^Bearer\s+([A-Fa-f0-9]{64})\s*$/i',$auth,$m))return null;
+  return hash('sha256',$m[1]);
+}
+function user(PDO $db): array {
+  $hash=currentTokenHash();
+  if($hash===null) out(401,['error'=>'Autenticazione richiesta']);
   $q=$db->prepare("SELECT u.id,u.nome,u.email,u.ruolo,u.icona FROM auth_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.scade_il>NOW() AND u.attivo=1");
-  $q->execute([hash('sha256',$m[1])]); $u=$q->fetch(PDO::FETCH_ASSOC);
+  $q->execute([$hash]); $u=$q->fetch(PDO::FETCH_ASSOC);
   if(!$u) out(401,['error'=>'Token non valido o scaduto']); return $u;
 }
 function jsonInput(string $key,int $max=5000): string { $b=body(); $v=trim((string)($b[$key]??'')); need($v!=='' && mb_strlen($v)<=$max,"Campo $key mancante o troppo lungo"); return $v; }
@@ -56,6 +61,137 @@ function audit(PDO $db,array $config,?int $uid,string $action,?string $type=null
   $q=$db->prepare('INSERT INTO audit_logs(user_id,azione,tipo_oggetto,oggetto_id,dettagli,ip_hash) VALUES(?,?,?,?,?,?)');
   $q->execute([$uid,$action,$type,$id,$details?json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES):null,$ipHash]);
 }
+function appSettingsExists(PDO $db): bool {
+  static $cached=null;
+  if($cached!==null)return $cached;
+  try{$cached=(bool)$db->query("SHOW TABLES LIKE 'app_settings'")->fetchColumn();}
+  catch(Throwable){$cached=false;}
+  return $cached;
+}
+function readAppSettings(PDO $db): array {
+  if(!appSettingsExists($db))return [];
+  $rows=$db->query('SELECT chiave,valore FROM app_settings')->fetchAll();
+  $out=[];
+  foreach($rows as $r)$out[(string)$r['chiave']]=$r['valore'];
+  return $out;
+}
+function saveAppSetting(PDO $db,string $key,?string $value): void {
+  $q=$db->prepare('INSERT INTO app_settings(chiave,valore) VALUES(?,?) ON DUPLICATE KEY UPDATE valore=VALUES(valore)');
+  $q->execute([$key,$value]);
+}
+function retentionSettings(PDO $db,array $config): array {
+  $cfg=$config['retention']??[];
+  $saved=readAppSettings($db);
+  $intVal=function(string $dbKey,string $cfgKey,int $default,int $min,int $max) use($saved,$cfg): int {
+    $raw=$saved[$dbKey]??($cfg[$cfgKey]??$default);
+    return max($min,min($max,(int)$raw));
+  };
+  $autoRaw=$saved['retention_auto_enabled']??null;
+  $autoEnabled=$autoRaw!==null?$autoRaw==='1':true;
+  $lastSummary=null;
+  if(!empty($saved['retention_last_summary'])){
+    $decoded=json_decode((string)$saved['retention_last_summary'],true);
+    if(is_array($decoded))$lastSummary=$decoded;
+  }
+  return [
+    'schema_ready'=>appSettingsExists($db),
+    'position_log_days'=>$intVal('retention_position_log_days','position_log_days',0,0,3650),
+    'audit_logs_days'=>$intVal('retention_audit_logs_days','audit_logs_days',0,0,3650),
+    'login_attempts_days'=>$intVal('retention_login_attempts_days','login_attempts_days',1,1,365),
+    'auth_tokens_expired_days'=>$intVal('retention_auth_tokens_expired_days','auth_tokens_expired_days',1,0,365),
+    'auto_enabled'=>$autoEnabled,
+    'interval_minutes'=>max(5,min(1440,(int)($cfg['auto_cleanup_interval_minutes']??60))),
+    'last_run_at'=>$saved['retention_last_run_at']??null,
+    'last_summary'=>$lastSummary,
+  ];
+}
+function retentionStats(PDO $db): array {
+  $stats=[];
+  $queries=[
+    'position_log'=>'SELECT COUNT(*) total, MIN(data) oldest FROM position_log',
+    'audit_logs'=>'SELECT COUNT(*) total, MIN(data) oldest FROM audit_logs',
+    'login_attempts'=>'SELECT COUNT(*) total, MIN(tentato_il) oldest FROM login_attempts',
+    'auth_tokens_expired'=>'SELECT COUNT(*) total, MIN(scade_il) oldest FROM auth_tokens WHERE scade_il < NOW()',
+  ];
+  foreach($queries as $key=>$sql){
+    $row=$db->query($sql)->fetch();
+    $stats[$key]=['total'=>(int)($row['total']??0),'oldest'=>$row['oldest']??null];
+  }
+  return $stats;
+}
+function executeRetention(PDO $db,array $config,?int $actorUserId,string $auditAction): array {
+  $s=retentionSettings($db,$config);
+  $deleted=['position_log'=>0,'audit_logs'=>0,'login_attempts'=>0,'auth_tokens_expired'=>0];
+  if($s['position_log_days']>0){
+    $q=$db->prepare('DELETE FROM position_log WHERE data < DATE_SUB(NOW(), INTERVAL ? DAY)');
+    $q->bindValue(1,$s['position_log_days'],PDO::PARAM_INT);$q->execute();
+    $deleted['position_log']=$q->rowCount();
+  }
+  if($s['audit_logs_days']>0){
+    $q=$db->prepare('DELETE FROM audit_logs WHERE data < DATE_SUB(NOW(), INTERVAL ? DAY)');
+    $q->bindValue(1,$s['audit_logs_days'],PDO::PARAM_INT);$q->execute();
+    $deleted['audit_logs']=$q->rowCount();
+  }
+  if($s['login_attempts_days']>0){
+    $q=$db->prepare('DELETE FROM login_attempts WHERE tentato_il < DATE_SUB(NOW(), INTERVAL ? DAY)');
+    $q->bindValue(1,$s['login_attempts_days'],PDO::PARAM_INT);$q->execute();
+    $deleted['login_attempts']=$q->rowCount();
+  }
+  if($s['auth_tokens_expired_days']>0){
+    $q=$db->prepare('DELETE FROM auth_tokens WHERE scade_il < DATE_SUB(NOW(), INTERVAL ? DAY)');
+    $q->bindValue(1,$s['auth_tokens_expired_days'],PDO::PARAM_INT);$q->execute();
+    $deleted['auth_tokens_expired']=$q->rowCount();
+  }
+  $ranAt=$db->query('SELECT NOW()')->fetchColumn();
+  if($s['schema_ready']){
+    saveAppSetting($db,'retention_last_run_at',(string)$ranAt);
+    saveAppSetting($db,'retention_last_summary',json_encode($deleted,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+  }
+  if($actorUserId!==null||array_sum($deleted)>0){
+    audit($db,$config,$actorUserId,$auditAction,'retention',null,['deleted'=>$deleted,'policy'=>[
+      'position_log_days'=>$s['position_log_days'],
+      'audit_logs_days'=>$s['audit_logs_days'],
+      'login_attempts_days'=>$s['login_attempts_days'],
+      'auth_tokens_expired_days'=>$s['auth_tokens_expired_days'],
+    ]]);
+  }
+  return ['ran_at'=>$ranAt,'deleted'=>$deleted];
+}
+function maybeRunRetention(PDO $db,array $config): void {
+  try{
+    $s=retentionSettings($db,$config);
+    if(!$s['auto_enabled'])return;
+    $hasPolicy=$s['position_log_days']>0||$s['audit_logs_days']>0||$s['login_attempts_days']>0||$s['auth_tokens_expired_days']>0;
+    if(!$hasPolicy)return;
+    $interval=$s['interval_minutes'];
+    if($s['schema_ready']){
+      $due=$db->prepare('SELECT 1 FROM app_settings WHERE chiave=? AND valore >= DATE_SUB(NOW(), INTERVAL ? MINUTE)');
+      $due->execute(['retention_last_run_at',$interval]);
+      if($due->fetchColumn())return;
+      $lock=$db->query("SELECT GET_LOCK('ocp_retention', 0)")->fetchColumn();
+      if((int)$lock!==1)return;
+      try{
+        $due->execute(['retention_last_run_at',$interval]);
+        if($due->fetchColumn())return;
+        executeRetention($db,$config,null,'retention_automatica');
+      }finally{
+        $db->query("SELECT RELEASE_LOCK('ocp_retention')");
+      }
+      return;
+    }
+    $stampFile=rtrim(sys_get_temp_dir(),'/\\').'/obs_retention_'.md5((string)($config['db']['name']??'')).'.stamp';
+    if(is_file($stampFile)&&(time()-filemtime($stampFile))<($interval*60))return;
+    @touch($stampFile);
+    executeRetention($db,$config,null,'retention_automatica');
+  }catch(Throwable $e){
+    error_log('[ocp-retention] '.$e->getMessage());
+  }
+}
+function activeAdminCountExcluding(PDO $db,int $excludeId): int {
+  $q=$db->prepare("SELECT COUNT(*) FROM users WHERE ruolo='admin' AND attivo=1 AND id<>?");
+  $q->execute([$excludeId]);
+  return (int)$q->fetchColumn();
+}
 
 try {
   $configPath=dirname(__DIR__,2).'/config/config.php';
@@ -77,16 +213,26 @@ try {
     $q=$pdo->prepare('DELETE FROM login_attempts WHERE email_hash=? OR ip_hash=?');$q->execute([$emailHash,$ipHash]);audit($pdo,$config,(int)$u['id'],'login', 'user',(int)$u['id']);
     $raw=bin2hex(random_bytes(32));$days=max(1,min(90,(int)$config['app']['token_days']));
     $q=$pdo->prepare('INSERT INTO auth_tokens(user_id,token_hash,scade_il) VALUES(?,?,DATE_ADD(NOW(),INTERVAL ? DAY))');$q->execute([$u['id'],hash('sha256',$raw),$days]);
-    unset($u['password_hash']);out(200,['token'=>$raw,'user'=>$u]);
+    unset($u['password_hash']);maybeRunRetention($pdo,$config);out(200,['token'=>$raw,'user'=>$u]);
+  }
+  if($method==='POST'&&$path==='/cron/retention'){
+    $expected=(string)($config['retention']['cron_token']??'');
+    if(strlen($expected)<32)out(403,['error'=>'Cron token non configurato']);
+    $provided=(string)($_SERVER['HTTP_X_CRON_TOKEN']??'');
+    if($provided===''&&preg_match('/^Bearer\s+(\S+)\s*$/i',authorizationHeader(),$m))$provided=$m[1];
+    if($provided===''||!hash_equals($expected,$provided))out(401,['error'=>'Cron token non valido']);
+    $res=executeRetention($pdo,$config,null,'retention_cron');
+    out(200,$res);
   }
   $u=user($pdo);
+  maybeRunRetention($pdo,$config);
   if($method==='GET'&&$path==='/me')out(200,['user'=>$u]);
   if($method==='PUT'&&$path==='/me/icon'){$b=body();$icon=iconInput($b['icona']??null);$q=$pdo->prepare('UPDATE users SET icona=? WHERE id=?');$q->execute([$icon,$u['id']]);audit($pdo,$config,(int)$u['id'],'icona_utente_modificata','user',(int)$u['id'],['icona'=>$icon]);$u['icona']=$icon;out(200,['user'=>$u]);}
   if($method==='POST'&&$path==='/logout'){preg_match('/^Bearer\s+([A-Fa-f0-9]{64})\s*$/i',authorizationHeader(),$m);$q=$pdo->prepare('DELETE FROM auth_tokens WHERE token_hash=?');$q->execute([hash('sha256',$m[1]??'')]);audit($pdo,$config,(int)$u['id'],'logout','user',(int)$u['id']);out(200,['ok'=>true]);}
   if($path==='/pins'&&$method==='GET'){
     $since=$_GET['since']??null;
     $guest=$u['ruolo']==='ospite';
-    $sql='SELECT p.*,u.nome creatore FROM pins p JOIN users u ON u.id=p.creato_da'.($guest?' JOIN guest_pin_access gpa ON gpa.pin_id=p.id AND gpa.user_id=?':'').($since?' WHERE p.modificato_il>?':'').' ORDER BY p.id DESC';
+    $sql='SELECT p.*,COALESCE(u.nome,\'Utente eliminato\') creatore FROM pins p LEFT JOIN users u ON u.id=p.creato_da'.($guest?' JOIN guest_pin_access gpa ON gpa.pin_id=p.id AND gpa.user_id=?':'').($since?' WHERE p.modificato_il>?':'').' ORDER BY p.id DESC';
     $params=[];if($guest)$params[]=$u['id'];if($since)$params[]=$since;
     $q=$pdo->prepare($sql);$q->execute($params);out(200,['items'=>$q->fetchAll()]);
   }
@@ -99,8 +245,8 @@ try {
     $id=(int)$m[1];
     if($method==='GET'){
       requirePinAccess($pdo,$u,$id);
-      $q=$pdo->prepare('SELECT p.*,u.nome creatore FROM pins p JOIN users u ON u.id=p.creato_da WHERE p.id=?');$q->execute([$id]);$p=$q->fetch();if(!$p)out(404,['error'=>'Pin non trovato']);
-      $q=$pdo->prepare('SELECT c.id,c.testo,c.data,u.nome autore FROM pin_comments c JOIN users u ON u.id=c.user_id WHERE c.pin_id=? ORDER BY c.data');$q->execute([$id]);$comments=$q->fetchAll();
+      $q=$pdo->prepare('SELECT p.*,COALESCE(u.nome,\'Utente eliminato\') creatore FROM pins p LEFT JOIN users u ON u.id=p.creato_da WHERE p.id=?');$q->execute([$id]);$p=$q->fetch();if(!$p)out(404,['error'=>'Pin non trovato']);
+      $q=$pdo->prepare('SELECT c.id,c.testo,c.data,COALESCE(u.nome,\'Utente eliminato\') autore FROM pin_comments c LEFT JOIN users u ON u.id=c.user_id WHERE c.pin_id=? ORDER BY c.data');$q->execute([$id]);$comments=$q->fetchAll();
       $q=$pdo->prepare('SELECT id,didascalia,data,scattata_il FROM pin_photos WHERE pin_id=? ORDER BY data');$q->execute([$id]);out(200,['pin'=>$p,'comments'=>$comments,'photos'=>$q->fetchAll()]);
     }
     if($method==='PUT'){pinManage($u);$b=body();$title=trim((string)($b['titolo']??''));need($title!==''&&mb_strlen($title)<=120,'Titolo non valido');$state=in_array($b['stato']??'attivo',['attivo','chiuso'],true)?$b['stato']:'attivo';$icon=iconInput($b['icona']??'pin');$color=pinColor($b['colore']??'#dc2626');$q=$pdo->prepare('UPDATE pins SET titolo=?,descrizione=?,stato=?,icona=?,colore=? WHERE id=?');$q->execute([$title,(string)($b['descrizione']??''),$state,$icon,$color,$id]);audit($pdo,$config,(int)$u['id'],'pin_modificato','pin',$id,['stato'=>$state,'icona'=>$icon,'colore'=>$color]);out(200,['ok'=>true]);}
@@ -113,7 +259,7 @@ try {
     $id=(int)$m[1];
     requirePinAccess($pdo,$u,$id);
     $check=$pdo->prepare('SELECT 1 FROM pins WHERE id=?');$check->execute([$id]);if(!$check->fetchColumn())out(404,['error'=>'Pin non trovato']);
-    if($method==='GET'){$q=$pdo->prepare('SELECT c.*,u.nome autore FROM pin_comments c JOIN users u ON u.id=c.user_id WHERE c.pin_id=? ORDER BY c.data');$q->execute([$id]);out(200,['items'=>$q->fetchAll()]);}
+    if($method==='GET'){$q=$pdo->prepare('SELECT c.*,COALESCE(u.nome,\'Utente eliminato\') autore FROM pin_comments c LEFT JOIN users u ON u.id=c.user_id WHERE c.pin_id=? ORDER BY c.data');$q->execute([$id]);out(200,['items'=>$q->fetchAll()]);}
     if($method==='POST'){role($u,['admin','ufficio','operatore']);$text=jsonInput('testo',5000);$q=$pdo->prepare('INSERT INTO pin_comments(pin_id,user_id,testo) VALUES(?,?,?)');$q->execute([$id,$u['id'],$text]);$commentId=(int)$pdo->lastInsertId();audit($pdo,$config,(int)$u['id'],'commento_creato','pin',$id,['comment_id'=>$commentId]);out(201,['id'=>$commentId]);}
   }
   if(preg_match('#^/pins/(\d+)/photos$#',$path,$m)&&$method==='POST'){
@@ -151,7 +297,30 @@ try {
     $q=$pdo->query("SELECT u.id user_id,u.nome,u.icona,p.lat,p.lng,p.precisione,p.aggiornato_il FROM users u LEFT JOIN positions p ON p.user_id=u.id WHERE u.attivo=1 AND EXISTS (SELECT 1 FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) ORDER BY u.nome");out(200,['items'=>$q->fetchAll()]);
   }
   if($path==='/users'&&$method==='GET'){role($u,['admin']);$q=$pdo->query('SELECT id,nome,email,ruolo,icona,attivo,creato_il FROM users ORDER BY nome');out(200,['items'=>$q->fetchAll()]);}
-  if($path==='/users/audit'&&$method==='GET'){role($u,['admin']);$limit=max(1,min(200,(int)($_GET['limit']??100)));$q=$pdo->prepare('SELECT a.id,a.user_id,u.nome utente,a.azione,a.tipo_oggetto,a.oggetto_id,a.dettagli,a.ip_hash,a.data FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT ?');$q->bindValue(1,$limit,PDO::PARAM_INT);$q->execute();out(200,['items'=>$q->fetchAll()]);}
+  if($path==='/users/audit'&&$method==='GET'){
+    role($u,['admin']);
+    $limit=max(1,min(200,(int)($_GET['limit']??100)));
+    $actionFilter=trim((string)($_GET['azione']??''));
+    $userFilter=(int)($_GET['user_id']??0);
+    $search=trim((string)($_GET['q']??''));
+    $where=[];$params=[];
+    if($actionFilter!==''){$where[]='a.azione=?';$params[]=$actionFilter;}
+    if($userFilter>0){$where[]='a.user_id=?';$params[]=$userFilter;}
+    if($search!==''){
+      $like='%'.$search.'%';
+      $where[]='(a.azione LIKE ? OR COALESCE(u.nome,\'\') LIKE ? OR COALESCE(a.tipo_oggetto,\'\') LIKE ? OR COALESCE(CAST(a.dettagli AS CHAR),\'\') LIKE ?)';
+      array_push($params,$like,$like,$like,$like);
+    }
+    $sql='SELECT a.id,a.user_id,u.nome utente,a.azione,a.tipo_oggetto,a.oggetto_id,a.dettagli,a.ip_hash,a.data FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id';
+    if($where)$sql.=' WHERE '.implode(' AND ',$where);
+    $sql.=' ORDER BY a.id DESC LIMIT ?';
+    $q=$pdo->prepare($sql);
+    foreach($params as $idx=>$val)$q->bindValue($idx+1,$val,is_int($val)?PDO::PARAM_INT:PDO::PARAM_STR);
+    $q->bindValue(count($params)+1,$limit,PDO::PARAM_INT);
+    $q->execute();
+    $actions=$pdo->query('SELECT DISTINCT azione FROM audit_logs ORDER BY azione')->fetchAll(PDO::FETCH_COLUMN);
+    out(200,['items'=>$q->fetchAll(),'actions'=>$actions]);
+  }
   if(preg_match('#^/users/(\d+)/pins$#',$path,$m)&&$method==='GET'){
     role($u,['admin']);$id=(int)$m[1];$q=$pdo->prepare("SELECT id,ruolo FROM users WHERE id=?");$q->execute([$id]);$target=$q->fetch();if(!$target)out(404,['error'=>'Utente non trovato']);
     $q=$pdo->query('SELECT id,titolo,descrizione,lat,lng,stato,icona,colore FROM pins ORDER BY titolo');$items=$q->fetchAll();
@@ -160,11 +329,110 @@ try {
   if(preg_match('#^/users/(\d+)/pins$#',$path,$m)&&$method==='PUT'){
     role($u,['admin']);$id=(int)$m[1];$q=$pdo->prepare("SELECT ruolo FROM users WHERE id=?");$q->execute([$id]);$targetRole=$q->fetchColumn();if($targetRole===false)out(404,['error'=>'Utente non trovato']);need($targetRole==='ospite','I permessi pin si applicano solo agli ospiti');$b=body();$ids=$b['pin_ids']??[];need(is_array($ids)&&count($ids)<=500,'Elenco pin non valido');$ids=array_values(array_unique(array_filter(array_map('intval',$ids),fn($v)=>$v>0)));$pdo->beginTransaction();$q=$pdo->prepare('DELETE FROM guest_pin_access WHERE user_id=?');$q->execute([$id]);$ins=$pdo->prepare('INSERT INTO guest_pin_access(user_id,pin_id) SELECT ?,id FROM pins WHERE id=?');foreach($ids as $pinId)$ins->execute([$id,$pinId]);$pdo->commit();audit($pdo,$config,(int)$u['id'],'permessi_pin_ospite_modificati','user',$id,['pin_ids'=>$ids]);out(200,['ok'=>true,'allowed'=>$ids]);
   }
-  if($path==='/users'&&$method==='POST'){role($u,['admin']);$b=body();$email=filter_var($b['email']??'',FILTER_VALIDATE_EMAIL);$name=trim((string)($b['nome']??''));$pass=(string)($b['password']??'');$r=$b['ruolo']??'operatore';need($email&&$name!==''&&strlen($pass)>=12&&in_array($r,['admin','ufficio','operatore','ospite'],true),'Dati utente non validi (password minima 12 caratteri)');$q=$pdo->prepare('INSERT INTO users(nome,email,password_hash,ruolo) VALUES(?,?,?,?)');$q->execute([$name,$email,password_hash($pass,PASSWORD_DEFAULT),$r]);$id=(int)$pdo->lastInsertId();audit($pdo,$config,(int)$u['id'],'utente_creato','user',$id,['ruolo'=>$r]);out(201,['id'=>$id]);}
-  if(preg_match('#^/users/(\d+)/password$#',$path,$m)&&$method==='PUT'){role($u,['admin']);$id=(int)$m[1];$pass=(string)(body()['password']??'');need(strlen($pass)>=12,'Password minima 12 caratteri');$q=$pdo->prepare('UPDATE users SET password_hash=? WHERE id=?');$q->execute([password_hash($pass,PASSWORD_DEFAULT),$id]);if(!$q->rowCount()){$exists=$pdo->prepare('SELECT 1 FROM users WHERE id=?');$exists->execute([$id]);if(!$exists->fetchColumn())out(404,['error'=>'Utente non trovato']);}$q=$pdo->prepare('DELETE FROM auth_tokens WHERE user_id=?');$q->execute([$id]);audit($pdo,$config,(int)$u['id'],'password_reimpostata','user',$id);out(200,['ok'=>true]);}
-  if(preg_match('#^/users/(\d+)$#',$path,$m)&&$method==='PUT'){role($u,['admin']);$id=(int)$m[1];$b=body();$r=$b['ruolo']??'operatore';need(in_array($r,['admin','ufficio','operatore','ospite'],true),'Ruolo non valido');$active=!empty($b['attivo'])?1:0;if($id===(int)$u['id']&&(!$active||$r!=='admin'))out(422,['error'=>'Non puoi disattivare o declassare il tuo account']);$q=$pdo->prepare('UPDATE users SET ruolo=?,attivo=? WHERE id=?');$q->execute([$r,$active,$id]);if(!$q->rowCount()){$exists=$pdo->prepare('SELECT 1 FROM users WHERE id=?');$exists->execute([$id]);if(!$exists->fetchColumn())out(404,['error'=>'Utente non trovato']);}$q=$pdo->prepare('DELETE FROM auth_tokens WHERE user_id=?');$q->execute([$id]);audit($pdo,$config,(int)$u['id'],'utente_modificato','user',$id,['ruolo'=>$r,'attivo'=>$active]);out(200,['ok'=>true]);}
+  if($path==='/users'&&$method==='POST'){
+    role($u,['admin']);$b=body();$email=filter_var(trim((string)($b['email']??'')),FILTER_VALIDATE_EMAIL);$name=trim((string)($b['nome']??''));$pass=(string)($b['password']??'');$r=$b['ruolo']??'operatore';
+    need($email&&$name!==''&&mb_strlen($name)<=100&&mb_strlen((string)$email)<=190&&mb_strlen($pass)>=12&&in_array($r,['admin','ufficio','operatore','ospite'],true),'Dati utente non validi (password minima 12 caratteri)');
+    $dup=$pdo->prepare('SELECT 1 FROM users WHERE email=?');$dup->execute([$email]);if($dup->fetchColumn())out(409,['error'=>'Esiste già un utente con questa email']);
+    $q=$pdo->prepare('INSERT INTO users(nome,email,password_hash,ruolo) VALUES(?,?,?,?)');$q->execute([$name,$email,password_hash($pass,PASSWORD_DEFAULT),$r]);
+    $id=(int)$pdo->lastInsertId();audit($pdo,$config,(int)$u['id'],'utente_creato','user',$id,['nome'=>$name,'ruolo'=>$r]);out(201,['id'=>$id]);
+  }
+  if(preg_match('#^/users/(\d+)/password$#',$path,$m)&&$method==='PUT'){
+    role($u,['admin']);$id=(int)$m[1];$pass=(string)(body()['password']??'');
+    need(mb_strlen($pass)>=12&&strlen($pass)<=255,'Password minima 12 caratteri');
+    $exists=$pdo->prepare('SELECT 1 FROM users WHERE id=?');$exists->execute([$id]);if(!$exists->fetchColumn())out(404,['error'=>'Utente non trovato']);
+    $q=$pdo->prepare('UPDATE users SET password_hash=? WHERE id=?');$q->execute([password_hash($pass,PASSWORD_DEFAULT),$id]);
+    $q=$pdo->prepare('DELETE FROM auth_tokens WHERE user_id=?');$q->execute([$id]);
+    audit($pdo,$config,(int)$u['id'],'password_reimpostata','user',$id);
+    out(200,['ok'=>true,'self_revoked'=>$id===(int)$u['id']]);
+  }
+  if(preg_match('#^/users/(\d+)$#',$path,$m)&&$method==='PUT'){
+    role($u,['admin']);$id=(int)$m[1];$b=body();
+    $q=$pdo->prepare('SELECT id,nome,email,ruolo,attivo FROM users WHERE id=?');$q->execute([$id]);$existing=$q->fetch();
+    if(!$existing)out(404,['error'=>'Utente non trovato']);
+    $name=array_key_exists('nome',$b)?trim((string)$b['nome']):$existing['nome'];
+    $email=array_key_exists('email',$b)?filter_var(trim((string)$b['email']),FILTER_VALIDATE_EMAIL):$existing['email'];
+    $r=$b['ruolo']??$existing['ruolo'];
+    $active=array_key_exists('attivo',$b)?(!empty($b['attivo'])?1:0):(int)$existing['attivo'];
+    need($name!==''&&mb_strlen($name)<=100,'Nome non valido');
+    need($email&&mb_strlen((string)$email)<=190,'Email non valida');
+    need(in_array($r,['admin','ufficio','operatore','ospite'],true),'Ruolo non valido');
+    if($id===(int)$u['id']&&(!$active||$r!=='admin'))out(422,['error'=>'Non puoi disattivare o declassare il tuo account']);
+    if($existing['ruolo']==='admin'&&(int)$existing['attivo']===1&&(!$active||$r!=='admin')&&activeAdminCountExcluding($pdo,$id)<1){
+      out(422,['error'=>'Deve rimanere almeno un amministratore attivo']);
+    }
+    $dup=$pdo->prepare('SELECT 1 FROM users WHERE email=? AND id<>?');$dup->execute([$email,$id]);if($dup->fetchColumn())out(409,['error'=>'Esiste già un altro utente con questa email']);
+    $q=$pdo->prepare('UPDATE users SET nome=?,email=?,ruolo=?,attivo=? WHERE id=?');$q->execute([$name,$email,$r,$active,$id]);
+    if($existing['ruolo']==='ospite'&&$r!=='ospite'){$pdo->prepare('DELETE FROM guest_pin_access WHERE user_id=?')->execute([$id]);}
+    if(!$active){
+      $pdo->prepare('UPDATE shifts SET fine=NOW() WHERE user_id=? AND fine IS NULL')->execute([$id]);
+      $pdo->prepare('DELETE FROM positions WHERE user_id=?')->execute([$id]);
+    }
+    $mustRevoke=!$active||$r!==$existing['ruolo']||strcasecmp((string)$email,(string)$existing['email'])!==0;
+    if($mustRevoke){
+      if($id===(int)$u['id']&&currentTokenHash()!==null){
+        $q=$pdo->prepare('DELETE FROM auth_tokens WHERE user_id=? AND token_hash<>?');$q->execute([$id,currentTokenHash()]);
+      }else{
+        $pdo->prepare('DELETE FROM auth_tokens WHERE user_id=?')->execute([$id]);
+      }
+    }
+    audit($pdo,$config,(int)$u['id'],'utente_modificato','user',$id,['nome'=>$name,'email'=>$email,'ruolo'=>$r,'attivo'=>$active]);
+    out(200,['ok'=>true]);
+  }
+  if(preg_match('#^/users/(\d+)$#',$path,$m)&&$method==='DELETE'){
+    role($u,['admin']);$id=(int)$m[1];
+    if($id===(int)$u['id'])out(422,['error'=>'Non puoi eliminare il tuo account']);
+    $q=$pdo->prepare('SELECT id,nome,email,ruolo,attivo FROM users WHERE id=?');$q->execute([$id]);$target=$q->fetch();
+    if(!$target)out(404,['error'=>'Utente non trovato']);
+    if($target['ruolo']==='admin'&&(int)$target['attivo']===1&&activeAdminCountExcluding($pdo,$id)<1){
+      out(422,['error'=>'Deve rimanere almeno un amministratore attivo']);
+    }
+    try{
+      $pdo->prepare('DELETE FROM users WHERE id=?')->execute([$id]);
+    }catch(PDOException $ex){
+      if($ex->getCode()==='23000')out(409,['error'=>'Impossibile eliminare l\'utente: applica prima database/upgrade-v1.5.sql oppure disabilita l\'account.']);
+      throw $ex;
+    }
+    audit($pdo,$config,(int)$u['id'],'utente_eliminato','user',$id,['nome'=>$target['nome'],'email'=>$target['email'],'ruolo'=>$target['ruolo']]);
+    out(200,['ok'=>true]);
+  }
+  if($path==='/maintenance/retention'&&$method==='GET'){
+    role($u,['admin']);
+    out(200,['settings'=>retentionSettings($pdo,$config),'stats'=>retentionStats($pdo)]);
+  }
+  if($path==='/maintenance/retention'&&$method==='PUT'){
+    role($u,['admin']);
+    if(!appSettingsExists($pdo))out(409,['error'=>'Tabella app_settings mancante: esegui prima database/upgrade-v1.5.sql']);
+    $b=body();
+    $posDays=(int)($b['position_log_days']??0);
+    $audDays=(int)($b['audit_logs_days']??0);
+    $logDays=(int)($b['login_attempts_days']??1);
+    $tokDays=(int)($b['auth_tokens_expired_days']??1);
+    $auto=!empty($b['auto_enabled'])?'1':'0';
+    need($posDays>=0&&$posDays<=3650,'Giorni retention position_log non validi (0-3650)');
+    need($audDays>=0&&$audDays<=3650,'Giorni retention audit_logs non validi (0-3650)');
+    need($logDays>=1&&$logDays<=365,'Giorni retention login_attempts non validi (1-365)');
+    need($tokDays>=0&&$tokDays<=365,'Giorni retention token scaduti non validi (0-365)');
+    saveAppSetting($pdo,'retention_position_log_days',(string)$posDays);
+    saveAppSetting($pdo,'retention_audit_logs_days',(string)$audDays);
+    saveAppSetting($pdo,'retention_login_attempts_days',(string)$logDays);
+    saveAppSetting($pdo,'retention_auth_tokens_expired_days',(string)$tokDays);
+    saveAppSetting($pdo,'retention_auto_enabled',$auto);
+    audit($pdo,$config,(int)$u['id'],'retention_configurata','retention',null,[
+      'position_log_days'=>$posDays,
+      'audit_logs_days'=>$audDays,
+      'login_attempts_days'=>$logDays,
+      'auth_tokens_expired_days'=>$tokDays,
+      'auto_enabled'=>$auto==='1',
+    ]);
+    out(200,['ok'=>true,'settings'=>retentionSettings($pdo,$config),'stats'=>retentionStats($pdo)]);
+  }
+  if($path==='/maintenance/retention/run'&&$method==='POST'){
+    role($u,['admin']);
+    $res=executeRetention($pdo,$config,(int)$u['id'],'retention_eseguita');
+    out(200,['ok'=>true,'result'=>$res,'settings'=>retentionSettings($pdo,$config),'stats'=>retentionStats($pdo)]);
+  }
   out(404,['error'=>'Endpoint non trovato']);
 } catch(Throwable $e) {
-  error_log('[osservazione-api] '.$e->getMessage());
+  error_log('[ocp-api] '.$e->getMessage());
   out(500,['error'=>'Errore interno del server']);
 }

@@ -1,6 +1,6 @@
 {
-  "name": "Osservazione – Mappa operativa",
-  "short_name": "Osservazione",
+  "name": "OCP – Mappa operativa",
+  "short_name": "OCP",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
