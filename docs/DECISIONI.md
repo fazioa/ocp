@@ -1,6 +1,6 @@
 # Decisioni tecniche
 
-1. **Client PWA**: HTML/CSS/JavaScript e Leaflet, come richiesto. È installabile da browser e riutilizza lo stesso client per ufficio e operatori.
+1. **Client PWA**: HTML/CSS/JavaScript e Leaflet, come richiesto. È installabile da browser; la pagina di accesso (`public/index.html`) contiene solo splash screen e login, mentre la mappa operativa e i pannelli applicativi risiedono in `public/app.html`.
 2. **Backend PHP senza framework**: riduce dipendenze e consente deploy FTP/File Manager su hosting condiviso Aruba senza SSH/Composer.
 3. **Database MySQL/MariaDB**: schema coerente con il modello fornito; coordinate DECIMAL(9,6).
 4. **Aggiornamenti**: polling HTTP ogni 8 secondi. Il parametro `since` è previsto per i pin; posizioni aggiornate tramite snapshot periodico. Non sono usati WebSocket.
@@ -16,4 +16,4 @@
 14. **Privacy**: il log posizioni è predisposto e la retention automatica è configurabile da interfaccia (`Gestione utenti > Retention`), tramite `config/config.php` o con `scripts/retention.php` / `POST /api/cron/retention`. Impostare i giorni di conservazione solo in base al periodo approvato e completare gli adempimenti applicabili prima di attivare il tracciamento.
 
 15. **Ospiti**: ruolo in sola lettura con autorizzazione per singolo pin, controllata sia nelle liste sia nei dettagli, commenti e foto. L'admin gestisce le autorizzazioni da mappa, lista e ricerca testuale; il passaggio sul nome attenua i pin non autorizzati.
-16. **Stato della consegna**: include accesso, gestione ospiti e assegnazione pin, gestione completa utenti (creazione, modifica, disabilitazione/riattivazione, eliminazione, reset password), consultazione audit con filtri, icone e colori dei pin, foto protette con data di scatto, turni, posizioni e retention automatica configurabile ed eseguibile da interfaccia o cron. Prima della produzione restano da configurare i giorni di retention approvati, l'eventuale 2FA e gli adempimenti legali/privacy.
+16. **Stato della consegna**: include accesso separato in `index.html`, mappa operativa in `app.html`, ricerca e reverse geocoding degli indirizzi tramite Nominatim, notifiche in-app/browser su aggiunta e modifica pin, bot Telegram configurabile per eventi di audit, gestione completa utenti, consultazione audit con filtri, icone e colori dei pin, foto protette con data di scatto, turni, posizioni e retention automatica. Prima della produzione restano da configurare i giorni di retention approvati, l'eventuale 2FA e gli adempimenti legali/privacy.

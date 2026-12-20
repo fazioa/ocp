@@ -6,6 +6,8 @@ let me = null, map = null, pinLayer = null, userLayer = null, baseLayer = null, 
 let pins = new Map(), editMode = false, editTimer = null, shiftActive = false, gpsWatch = null, nativeGpsWatch = null, wakeLockSentinel = null, nativeGpsSequence = 0, pollTimer = null;
 let accessMap=null, accessLayer=null, accessPins=[], accessSelected=new Set(), accessUserId=null, hoverDeniedPinIds=null, hoverGuestId=null;
 let adminUsersCache=[], editUserId=null, passwordUserId=null, activeAdminTab='users';
+let initialPinsLoaded=false, pinNotifications=[], ignoreNextNotifyPinIds=new Set(), reverseAddressCache=new Map(), currentShownPinId=null, searchMarker=null;
+const CORE_TELEGRAM_EVENTS=['login','turno_iniziato','pin_creato','pin_modificato','pin_spostato','commento_creato'];
 const iconInfo = id => window.APP_ICONS.find(x=>x.id===id) || window.APP_ICONS[0];
 const safeColor = color => /^#[0-9a-f]{6}$/i.test(String(color||'')) ? String(color) : '#dc2626';
 const displayDateTime = (value,fallback='Data e ora non disponibili') => {if(!value)return fallback;const [d,t='']=String(value).split(' ');return `${d.split('-').reverse().join('/')} ${t.slice(0,5)}`.trim();};
@@ -21,26 +23,30 @@ const api = async (path, options={}) => {
 const coordValue = value => value === '' || value === null || value === undefined ? '' : Number(value).toFixed(6);
 const toast = msg => { const el=$('toast'); el.textContent=msg; el.style.display='block'; setTimeout(()=>el.style.display='none',3200); };
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hideSplash = () => {
+  const splash=$('splashScreen');
+  if(!splash)return;
+  splash.classList.add('splash-hide');
+  setTimeout(()=>splash.classList.add('hidden'),260);
+};
 function setLoggedIn(on) {
-  $('loginPanel').classList.toggle('hidden',on); $('appPanel').classList.toggle('hidden',!on);
-  $('logoutBtn').classList.toggle('hidden',!on);
-  $('profileBtn').classList.toggle('hidden',!on);
-  $('usersBtn').classList.toggle('hidden',!on||me?.ruolo!=='admin');
-  $('shiftBtn').classList.toggle('hidden',!on||me?.ruolo==='ospite');
-  $('guestMapSection').classList.toggle('hidden',!on||me?.ruolo!=='admin');
-  if (!on) $('who').textContent=''; else $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
+  if(!on){location.replace('./');return;}
+  $('appPanel').classList.remove('hidden');
+  $('usersBtn').classList.toggle('hidden',me?.ruolo!=='admin');
+  $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
+  $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
+  $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.7';
+  $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.7'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
-async function login(e) {
-  e.preventDefault(); $('loginError').textContent='';
-  try { const r=await api('/login',{method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})});
-    token=r.token; me=r.user; sessionStorage.setItem('obs_token',token); setLoggedIn(true); initMap(); $('shiftBtn').textContent='Inizio servizio'; await refresh(); startPolling();
-  } catch(err){$('loginError').textContent=err.message;}
-}
 async function logout() {
   try { await api('/logout',{method:'POST'}); } catch {}
-  stopGps(); stopPolling(); token=''; me=null; sessionStorage.removeItem('obs_token'); setLoggedIn(false);
+  stopGps(); stopPolling(); token=''; me=null; sessionStorage.removeItem('obs_token');
   if(map){map.remove();map=null;} pins.clear();
+  location.replace('./');
 }
 function initMap() {
   if(map) return;
@@ -308,6 +314,63 @@ async function runRetentionNow(){
     toast(`Pulizia retention completata (${total} record rimossi)`);
   }catch(err){$('retentionMessage').textContent=err.message;}
 }
+function renderTelegramEvents(available, selected){
+  const box=$('telegramEventsGrid'); if(!box)return;
+  const set=new Set(selected||[]);
+  box.innerHTML=Object.entries(available||{}).map(([key,label])=>`<label class="checkbox-row telegram-event-item"><input type="checkbox" name="tgEvent" value="${esc(key)}" ${set.has(key)?'checked':''}><span>${esc(label)}</span></label>`).join('');
+}
+async function loadTelegramSettings(){
+  $('telegramMessage').textContent='';
+  try{
+    const r=await api('/maintenance/telegram');
+    const s=r.settings||{};
+    $('telegramEnabled').checked=!!s.enabled;
+    $('telegramToken').value='';
+    $('telegramClearToken').checked=false;
+    $('telegramClearTokenWrap').classList.toggle('hidden',!s.has_token);
+    $('telegramTokenStatus').textContent=s.has_token?`Token salvato (${s.token_preview}) — lascia vuoto per mantenerlo.`:'Nessun token salvato.';
+    $('telegramChatId').value=s.chat_id||'';
+    renderTelegramEvents(s.available_events||{}, s.events||[]);
+    const warn=$('telegramSchemaWarning');
+    const ready=!!s.schema_ready;
+    warn.classList.toggle('hidden',ready);
+    warn.textContent=ready?'':'Tabella app_settings non trovata: esegui database/upgrade-v1.5.sql per salvare la configurazione Telegram.';
+    $('telegramForm').querySelector('button[type="submit"]').disabled=!ready;
+  }catch(err){$('telegramMessage').textContent=err.message;}
+}
+async function saveTelegramSettings(e){
+  e.preventDefault(); $('telegramMessage').textContent='';
+  const events=[...document.querySelectorAll('#telegramEventsGrid input[name="tgEvent"]:checked')].map(i=>i.value);
+  const body={
+    enabled:$('telegramEnabled').checked,
+    bot_token:$('telegramToken').value.trim(),
+    clear_token:$('telegramClearToken').checked,
+    chat_id:$('telegramChatId').value.trim(),
+    events,
+  };
+  try{
+    const r=await api('/maintenance/telegram',{method:'PUT',body:JSON.stringify(body)});
+    const s=r.settings||{};
+    $('telegramToken').value='';
+    $('telegramClearToken').checked=false;
+    $('telegramClearTokenWrap').classList.toggle('hidden',!s.has_token);
+    $('telegramTokenStatus').textContent=s.has_token?`Token salvato (${s.token_preview}) — lascia vuoto per mantenerlo.`:'Nessun token salvato.';
+    $('telegramMessage').textContent='Configurazione Telegram salvata.';
+    toast('Configurazione Telegram salvata');
+  }catch(err){$('telegramMessage').textContent=err.message;}
+}
+async function testTelegramSettings(){
+  $('telegramMessage').textContent='';
+  const body={
+    bot_token:$('telegramToken').value.trim(),
+    chat_id:$('telegramChatId').value.trim(),
+  };
+  try{
+    await api('/maintenance/telegram/test',{method:'POST',body:JSON.stringify(body)});
+    $('telegramMessage').textContent='Messaggio di test inviato con successo.';
+    toast('Messaggio Telegram di test inviato');
+  }catch(err){$('telegramMessage').textContent=err.message;}
+}
 function setAdminTab(tab){
   activeAdminTab=tab;
   document.querySelectorAll('.admin-tab').forEach(b=>{
@@ -318,9 +381,11 @@ function setAdminTab(tab){
   $('adminTabUsers').classList.toggle('hidden',tab!=='users');
   $('adminTabAudit').classList.toggle('hidden',tab!=='audit');
   $('adminTabRetention').classList.toggle('hidden',tab!=='retention');
+  $('adminTabTelegram').classList.toggle('hidden',tab!=='telegram');
   if(tab==='users')loadAdminUsers();
   else if(tab==='audit')loadAuditLogs();
   else if(tab==='retention')loadRetention();
+  else if(tab==='telegram')loadTelegramSettings();
 }
 async function previewGuestPins(id){
   try{const r=await api(`/users/${id}/pins`);if(hoverGuestId!==id)return;hoverDeniedPinIds=new Set((r.allowed||[]).map(Number));pinLayer.clearLayers();drawPins([...pins.values()]);}
@@ -341,7 +406,7 @@ function renderAccessPins(){
   accessLayer.clearLayers();
   for(const p of visible){
     const chosen=accessSelected.has(Number(p.id));const glyph=iconInfo(p.icona).glyph;
-    const marker=L.marker([Number(p.lat),Number(p.lng)],{icon:L.divIcon({className:'access-pin-marker',html:`<span class="access-marker ${chosen?'selected':''}" style="--pin-color:${safeColor(p.colore)}">${esc(glyph)}</span>`,iconSize:[32,32],iconAnchor:[16,16]})}).bindTooltip(esc(p.titolo));
+    const marker=L.marker([Number(p.lat),Number(p.lng)],{icon:L.divIcon({className:'access-pin-marker',html:`<span class="access-marker ${chosen?'selected':''}" style="--pin-color:${safeColor(p.colore)}">${esc(glyph)}</span>`,iconSize:[32,32],iconAnchor:[16,16],tooltipAnchor:[0,-18]})}).bindTooltip(esc(p.titolo),{direction:'top',offset:[0,-2]});
     marker.on('click',()=>toggleAccessPin(Number(p.id),!accessSelected.has(Number(p.id))));marker.addTo(accessLayer);
   }
 }
@@ -360,18 +425,110 @@ async function saveGuestPinAccess(){
   try{await api(`/users/${accessUserId}/pins`,{method:'PUT',body:JSON.stringify({pin_ids:[...accessSelected]})});$('accessDialog').close();await loadAdminUsers();toast('Pin autorizzati aggiornati');}
   catch(err){toast(err.message);}
 }
+function renderNotifications(){
+  const unread=pinNotifications.filter(n=>!n.read).length;
+  const badge=$('notifBadge');
+  badge.textContent=String(unread);
+  badge.classList.toggle('hidden',unread===0);
+  const list=$('notifList');
+  if(!pinNotifications.length){list.innerHTML='<li class="user-empty">Nessuna notifica recente</li>';return;}
+  list.innerHTML=pinNotifications.map(n=>`<li class="notif-item ${n.read?'':'unread'}"><button type="button" class="notif-item-btn" data-notif-id="${n.id}"><span class="notif-kind">${n.type==='added'?'Nuovo pin':'Pin modificato'}</span><b>${esc(n.title)}</b><small>${esc(n.time)}</small></button></li>`).join('');
+  list.querySelectorAll('[data-notif-id]').forEach(btn=>btn.addEventListener('click',()=>{
+    const item=pinNotifications.find(x=>x.id===Number(btn.dataset.notifId));
+    if(!item)return;
+    item.read=true;
+    renderNotifications();
+    $('notifDialog').close();
+    if(map && item.lat!==undefined && item.lng!==undefined)map.setView([Number(item.lat),Number(item.lng)],Math.max(map.getZoom(),16));
+    showPin(item.pinId);
+  }));
+}
+function notifyPinEvents(events){
+  if(!events.length)return;
+  for(const ev of events){
+    pinNotifications.unshift(ev);
+  }
+  if(pinNotifications.length>50)pinNotifications.length=50;
+  renderNotifications();
+  const summary=events.length===1?(events[0].type==='added'?`Nuovo pin: ${events[0].title}`:`Pin modificato: ${events[0].title}`):`${events.length} aggiornamenti sui pin`;
+  toast(summary);
+  if(localStorage.getItem('ocp_browser_notif')==='1' && 'Notification' in window && Notification.permission==='granted'){
+    try{
+      const n=new Notification('OCP – Aggiornamento pin',{body:summary,icon:'./assets/icon-192.png',tag:'ocp-pin-update'});
+      n.onclick=()=>{window.focus();if(events.length===1){if(map)map.setView([Number(events[0].lat),Number(events[0].lng)],Math.max(map.getZoom(),16));showPin(events[0].pinId);}n.close();};
+    }catch{}
+  }
+}
+function detectPinChanges(items){
+  if(!initialPinsLoaded){initialPinsLoaded=true;return;}
+  const nowStr=new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const events=[];
+  for(const p of items){
+    const pid=Number(p.id);
+    if(ignoreNextNotifyPinIds.has(pid)){ignoreNextNotifyPinIds.delete(pid);continue;}
+    const prev=pins.get(pid);
+    if(!prev){
+      events.push({id:Date.now()+Math.random(),pinId:pid,type:'added',title:p.titolo,lat:p.lat,lng:p.lng,time:nowStr,read:false});
+    }else if(prev.modificato_il!==p.modificato_il || prev.titolo!==p.titolo || prev.stato!==p.stato || Number(prev.lat)!==Number(p.lat) || Number(prev.lng)!==Number(p.lng)){
+      events.push({id:Date.now()+Math.random(),pinId:pid,type:'updated',title:p.titolo,lat:p.lat,lng:p.lng,time:nowStr,read:false});
+    }
+  }
+  ignoreNextNotifyPinIds.clear();
+  notifyPinEvents(events);
+}
+async function searchGeocode(query, listEl, onPick){
+  const q=String(query||'').trim();
+  if(q.length<2){toast('Inserisci almeno 2 caratteri per cercare un indirizzo');return;}
+  listEl.classList.remove('hidden');
+  listEl.innerHTML='<li class="address-status">Ricerca in corso…</li>';
+  try{
+    const r=await api(`/geocode/search?q=${encodeURIComponent(q)}`);
+    const items=r.items||[];
+    if(!items.length){listEl.innerHTML='<li class="address-status">Nessun indirizzo trovato</li>';return;}
+    listEl.innerHTML=items.map((it,idx)=>`<li><button type="button" class="address-pick" data-idx="${idx}">${esc(it.display_name)}</button></li>`).join('');
+    listEl.querySelectorAll('.address-pick').forEach(btn=>btn.addEventListener('click',()=>{
+      const item=items[Number(btn.dataset.idx)];
+      listEl.classList.add('hidden');
+      onPick(item);
+    }));
+  }catch(err){listEl.innerHTML=`<li class="address-status error">${esc(err.message)}</li>`;}
+}
+async function reverseGeocode(lat, lng){
+  const key=`${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+  if(reverseAddressCache.has(key))return reverseAddressCache.get(key);
+  const r=await api(`/geocode/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
+  const addr=r.address||r.display_name||'Indirizzo non disponibile';
+  reverseAddressCache.set(key,addr);
+  return addr;
+}
+function focusSearchedLocation(item){
+  if(!map)return;
+  const lat=Number(item.lat), lng=Number(item.lng);
+  map.setView([lat,lng],17);
+  if(searchMarker){map.removeLayer(searchMarker);searchMarker=null;}
+  const shortTitle=String(item.display_name||'').split(',')[0].trim();
+  const canCreate=canCreatePin();
+  const html=`<div class="search-popup"><b>${esc(item.display_name)}</b>${canCreate?'<div class="actions compact-actions"><button type="button" id="createPinFromSearchBtn">Imposta pin qui</button></div>':''}</div>`;
+  searchMarker=L.marker([lat,lng]).addTo(map).bindPopup(html).openPopup();
+  setTimeout(()=>{
+    document.getElementById('createPinFromSearchBtn')?.addEventListener('click',()=>{
+      map.closePopup();
+      openPinForm(null,{lat,lng},shortTitle);
+    });
+  },20);
+}
 function drawPins(items) {
   for(const p of items) {
     pins.set(Number(p.id),p);
     const icon=iconInfo(p.icona);const denied=hoverDeniedPinIds && !hoverDeniedPinIds.has(Number(p.id));const color=denied?'#f1f5f9':safeColor(p.colore);
-    const marker=L.marker([Number(p.lat),Number(p.lng)],{draggable:editMode && canManagePins(),icon:L.divIcon({className:'pin-marker',html:`<div class="pin-marker-inner ${denied?'pin-denied':''}" style="--pin-color:${color}"><span>${esc(icon.glyph)}</span></div>`,iconSize:[36,40],iconAnchor:[18,40]})}).bindTooltip(esc(p.titolo),{permanent:true,direction:'top',className:'pin-label',opacity:.95});
+    const marker=L.marker([Number(p.lat),Number(p.lng)],{draggable:editMode && canManagePins(),icon:L.divIcon({className:'pin-marker',html:`<div class="pin-marker-inner ${denied?'pin-denied':''}" style="--pin-color:${color}"><span>${esc(icon.glyph)}</span></div>`,iconSize:[36,40],iconAnchor:[18,40],tooltipAnchor:[0,-50]})}).bindTooltip(esc(p.titolo),{permanent:true,direction:'top',offset:[0,-4],className:'pin-label',opacity:.95});
     marker.on('click',()=>showPin(p.id));
     marker.on('dragstart',()=>{});
     marker.on('dragend',async ev=>{
       const pos=ev.target.getLatLng();
       if(!window.confirm(`Salvare la nuova posizione?\n${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}`)){ev.target.setLatLng([p.lat,p.lng]);return;}
-      try { await api(`/pins/${p.id}/move`,{method:'PUT',body:JSON.stringify({lat:pos.lat,lng:pos.lng})}); p.lat=pos.lat;p.lng=pos.lng;toast('Posizione aggiornata e registrata'); }
-      catch(err){ev.target.setLatLng([p.lat,p.lng]);toast(err.message);}
+      try { ignoreNextNotifyPinIds.add(Number(p.id)); await api(`/pins/${p.id}/move`,{method:'PUT',body:JSON.stringify({lat:pos.lat,lng:pos.lng})}); p.lat=pos.lat;p.lng=pos.lng;toast('Posizione aggiornata e registrata'); }
+      catch(err){ignoreNextNotifyPinIds.delete(Number(p.id));ev.target.setLatLng([p.lat,p.lng]);toast(err.message);}
     });
     marker.addTo(pinLayer);
   }
@@ -379,7 +536,9 @@ function drawPins(items) {
 async function refresh() {
   try {
     const [pr,ur,gr]=await Promise.all([api('/pins'),me?.ruolo==='ospite'?Promise.resolve({items:[]}):api('/positions'),me?.ruolo==='admin'?api('/users'):Promise.resolve({items:[]})]);
-    pinLayer.clearLayers(); pins.clear(); drawPins(pr.items || []);
+    const items=pr.items || [];
+    detectPinChanges(items);
+    pinLayer.clearLayers(); pins.clear(); drawPins(items);
     drawUsers(ur.items || []);
     drawGuestMapUsers(gr.items||[]);
     $('status').textContent=`Aggiornamento ${new Date().toLocaleTimeString()}`;
@@ -417,10 +576,13 @@ function setEditMode(on) {
   if(on) editTimer=setTimeout(()=>{setEditMode(false);toast('Modalità modifica terminata per inattività');},5*60*1000);
 }
 function touchEditTimer(){if(editMode){clearTimeout(editTimer);editTimer=setTimeout(()=>setEditMode(false),5*60*1000);}}
-function openPinForm(pin,latlng) {
+function openPinForm(pin,latlng,suggestedTitle='') {
   $('pinForm').dataset.id=pin?.id || '';
   $('pinFormHeading').textContent=pin?'Modifica pin':'Nuovo pin';
-  $('pinName').value=pin?.titolo||''; $('pinDescription').value=pin?.descrizione||'';
+  $('pinAddressSearch').value='';
+  $('pinAddressResults').classList.add('hidden');
+  $('pinAddressResults').innerHTML='';
+  $('pinName').value=pin?.titolo||suggestedTitle||''; $('pinDescription').value=pin?.descrizione||'';
   $('pinLat').value=coordValue(pin?.lat??latlng?.lat); $('pinLng').value=coordValue(pin?.lng??latlng?.lng);
   $('pinIcon').value=pin?.icona||'pin';$('pinColor').value=safeColor(pin?.colore||'#dc2626');
   $('pinState').value=pin?.stato||'attivo'; $('editDialog').showModal();
@@ -428,15 +590,17 @@ function openPinForm(pin,latlng) {
 async function savePin(e) {
   e.preventDefault();
   const id=$('pinForm').dataset.id;
+  if(id)ignoreNextNotifyPinIds.add(Number(id));
   const body={titolo:$('pinName').value,descrizione:$('pinDescription').value,lat:Number($('pinLat').value),lng:Number($('pinLng').value),stato:$('pinState').value,icona:$('pinIcon').value,colore:$('pinColor').value};
-  try { await api(id?`/pins/${id}`:'/pins',{method:id?'PUT':'POST',body:JSON.stringify(body)}); $('editDialog').close();await refresh();toast('Pin salvato'); }
-  catch(err){toast(err.message);}
+  try { const res=await api(id?`/pins/${id}`:'/pins',{method:id?'PUT':'POST',body:JSON.stringify(body)}); if(!id && res?.id)ignoreNextNotifyPinIds.add(Number(res.id)); $('editDialog').close();await refresh();toast('Pin salvato'); }
+  catch(err){if(id)ignoreNextNotifyPinIds.delete(Number(id));toast(err.message);}
 }
 async function showPin(id) {
   try {
+    currentShownPinId=Number(id);
     const r=await api(`/pins/${id}`), p=r.pin, comments=r.comments||[], photos=r.photos||[];
     $('pinTitle').textContent=p.titolo;
-    let html=`<p>${esc(p.descrizione||'Nessuna descrizione')}</p><p><b>Stato:</b> ${esc(p.stato)}</p>`;
+    let html=`<p>${esc(p.descrizione||'Nessuna descrizione')}</p><p><b>Indirizzo:</b> <span id="pinAddress">Rilevamento indirizzo…</span></p><p><b>Coordinate:</b> ${esc(Number(p.lat).toFixed(6))}, ${esc(Number(p.lng).toFixed(6))}</p><p><b>Stato:</b> ${esc(p.stato)}</p>`;
     if(canManagePins()) html+=`<button id="editCurrentPin" class="secondary">Modifica pin</button>`;
     html+=`<h3>Fotografie</h3><div id="photoGallery">${photos.map(ph=>`<div><a class="photo-link" id="photo-link-${ph.id}" target="_blank" rel="noopener" aria-label="Apri la fotografia originale in una nuova scheda"><img class="photo" id="photo-${ph.id}" alt="Fotografia del pin"></a><p>${esc(ph.didascalia||'')}<br><small>Scattata: ${esc(displayDateTime(ph.scattata_il,'Data di scatto non rilevata'))}<br>Caricata: ${esc(displayDateTime(ph.data))}</small></p></div>`).join('')||'<p>Nessuna foto</p>'}</div>`;
     if(me?.ruolo!=='ospite') html+=`<form id="photoForm"><label>Aggiungi foto<input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp" required></label><label>Data e ora di scatto<input type="datetime-local" id="captureDate"><small>Se lasciata vuota, si usa la data EXIF quando disponibile.</small></label><label>Didascalia<input id="photoCaption" maxlength="255"></label><button>Carica foto</button></form>`;
@@ -444,6 +608,9 @@ async function showPin(id) {
     if(me?.ruolo!=='ospite') html+=`<form id="commentForm"><label>Nuovo commento<textarea id="commentText" required maxlength="5000"></textarea></label><button>Invia commento</button></form>`;
     html+=`<h3>Naviga qui</h3><div class="actions"><button type="button" id="navGoogle">Google Maps</button><button type="button" id="navWaze" class="secondary">Waze</button><button type="button" id="navApple" class="secondary">Apple Maps</button></div>`;
     $('pinBody').innerHTML=html; $('pinDialog').showModal();
+    reverseGeocode(p.lat,p.lng)
+      .then(addr=>{if(currentShownPinId===Number(id) && $('pinAddress'))$('pinAddress').textContent=addr;})
+      .catch(()=>{if(currentShownPinId===Number(id) && $('pinAddress'))$('pinAddress').textContent='Indirizzo non disponibile';});
     // Le immagini sono recuperate con Bearer token: un normale src non può inviare l'header Authorization.
     for (const ph of photos) {
       fetch(`${APP_CONFIG.apiBase}/photos/${ph.id}`, {headers:{Authorization:`Bearer ${token}`}})
@@ -496,8 +663,37 @@ function startGps() {
 }
 function acquireWakeLock(){if('wakeLock' in navigator&&!wakeLockSentinel&&document.visibilityState==='visible')navigator.wakeLock.request('screen').then(lock=>{wakeLockSentinel=lock;lock.addEventListener('release',()=>{if(wakeLockSentinel===lock)wakeLockSentinel=null;});}).catch(()=>{});}
 function stopGps(){nativeGpsSequence++;if(gpsWatch!==null)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;if(nativeGpsWatch&&nativeGpsWatch!=='starting')window.ObsBackgroundGeolocation?.removeWatcher({id:nativeGpsWatch})?.catch(()=>{});nativeGpsWatch=null;if(wakeLockSentinel){wakeLockSentinel.release().catch(()=>{});wakeLockSentinel=null;}}
-$('loginForm').addEventListener('submit',login);
 $('logoutBtn').addEventListener('click',logout);
+$('infoBtn').addEventListener('click',()=>$('infoDialog').showModal());
+$('notifBtn').addEventListener('click',()=>{
+  $('browserNotifToggle').checked=localStorage.getItem('ocp_browser_notif')==='1' && 'Notification' in window && Notification.permission==='granted';
+  renderNotifications();
+  $('notifDialog').showModal();
+});
+$('browserNotifToggle').addEventListener('change',async e=>{
+  const box=e.target;
+  if(!box.checked){localStorage.setItem('ocp_browser_notif','0');return;}
+  if(!('Notification' in window)){box.checked=false;toast('Notifiche browser non supportate');return;}
+  const perm=await Notification.requestPermission();
+  if(perm==='granted'){localStorage.setItem('ocp_browser_notif','1');toast('Notifiche browser attivate');}
+  else{box.checked=false;localStorage.setItem('ocp_browser_notif','0');toast('Permesso notifiche non concesso');}
+});
+$('markAllReadBtn').addEventListener('click',()=>{pinNotifications.forEach(n=>n.read=true);renderNotifications();});
+$('clearNotifBtn').addEventListener('click',()=>{pinNotifications=[];renderNotifications();});
+$('mapAddressForm').addEventListener('submit',e=>{e.preventDefault();searchGeocode($('mapAddressInput').value,$('mapAddressResults'),focusSearchedLocation);});
+$('mapAddressInput').addEventListener('input',()=>{if(!$('mapAddressInput').value.trim())$('mapAddressResults').classList.add('hidden');});
+$('pinAddressSearchBtn').addEventListener('click',()=>searchGeocode($('pinAddressSearch').value,$('pinAddressResults'),item=>{
+  $('pinLat').value=coordValue(item.lat);
+  $('pinLng').value=coordValue(item.lng);
+  if(!$('pinName').value.trim())$('pinName').value=String(item.display_name||'').split(',')[0].trim();
+  if(map)map.setView([Number(item.lat),Number(item.lng)],17);
+}));
+$('pinAddressSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('pinAddressSearchBtn').click();}});
+$('telegramForm').addEventListener('submit',saveTelegramSettings);
+$('telegramTestBtn').addEventListener('click',testTelegramSettings);
+$('tgSelectAllBtn').addEventListener('click',()=>document.querySelectorAll('#telegramEventsGrid input[name="tgEvent"]').forEach(c=>c.checked=true));
+$('tgSelectCoreBtn').addEventListener('click',()=>document.querySelectorAll('#telegramEventsGrid input[name="tgEvent"]').forEach(c=>c.checked=CORE_TELEGRAM_EVENTS.includes(c.value)));
+$('tgSelectNoneBtn').addEventListener('click',()=>document.querySelectorAll('#telegramEventsGrid input[name="tgEvent"]').forEach(c=>c.checked=false));
 $('usersBtn').addEventListener('click',()=>{setAdminTab('users');$('usersDialog').showModal();});
 document.querySelectorAll('.admin-tab').forEach(b=>b.addEventListener('click',()=>setAdminTab(b.dataset.adminTab)));
 $('userForm').addEventListener('submit',async e=>{
@@ -551,8 +747,8 @@ document.addEventListener('pointerdown',touchEditTimer);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&shiftActive&&me?.ruolo!=='ospite'&&!window.Capacitor?.isNativePlatform?.()){if(gpsWatch===null)startGps();acquireWakeLock();}});
 if('serviceWorker' in navigator) navigator.serviceWorker.register(APP_CONFIG.serviceWorkerUrl).catch(()=>{});
 (async()=>{
-  if(!token){setLoggedIn(false);return;}
+  if(!token){location.replace('./');return;}
   try{const r=await api('/me');me=r.user;setLoggedIn(true);initMap();const sh=await api('/shift/status');shiftActive=!!sh.active;$('shiftBtn').textContent=shiftActive?'Fine servizio':'Inizio servizio';if(shiftActive)startGps();await refresh();startPolling();}
-  catch{token='';sessionStorage.removeItem('obs_token');setLoggedIn(false);}
+  catch{token='';sessionStorage.removeItem('obs_token');location.replace('./');}
 })();
 })();

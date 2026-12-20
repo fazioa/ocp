@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172554">
+  <meta name="description" content="OCP – Mappa ed obbiettivi">
+  <link rel="icon" type="image/png" sizes="64x64" href="./assets/icon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="./assets/style.css">
+  <link rel="stylesheet" href="./assets/style-extra.css">
+  <title>OCP</title>
+</head>
+<body>
+<div id="splashScreen" class="splash-screen" aria-hidden="true">
+  <div class="splash-card">
+    <img src="./assets/logo.png" alt="Logo OCP" class="splash-logo" width="112" height="112">
+    <strong class="splash-title">OCP</strong>
+    <span id="splashVersionText" class="splash-meta">Versione 1.7</span>
+  </div>
+</div>
+<header class="topbar">
+  <span class="brand-wrap">
+    <img src="./assets/logo.png" alt="Logo OCP" class="brand-logo" width="32" height="32">
+    <strong>OCP</strong>
+  </span>
+  <span id="who"></span>
+  <button id="notifBtn" class="secondary notif-btn" type="button" aria-label="Notifiche pin">Notifiche <span id="notifBadge" class="notif-badge hidden">0</span></button>
+  <button id="profileBtn" class="secondary" type="button">La mia icona</button>
+  <button id="infoBtn" class="secondary" type="button">Info</button>
+  <button id="logoutBtn" class="secondary" type="button">Esci</button>
+</header>
+<main>
+<section id="appPanel" class="hidden">
+  <div class="toolbar">
+    <button id="shiftBtn">Inizio servizio</button>
+    <button id="editModeBtn" class="warning hidden">Modalità modifica</button>
+    <button id="newPinBtn" class="secondary hidden">Nuovo pin</button>
+    <button id="usersBtn" class="secondary hidden" type="button">Gestione utenti</button>
+    <button id="layerBtn" class="secondary">Satellite</button>
+    <form id="mapAddressForm" class="map-address-form" role="search">
+      <input id="mapAddressInput" type="search" placeholder="Cerca indirizzo per centrare o impostare pin…" aria-label="Cerca indirizzo geografico">
+      <button type="submit" class="secondary">Cerca</button>
+    </form>
+    <span id="status" aria-live="polite"></span>
+  </div>
+  <ul id="mapAddressResults" class="address-results hidden" aria-live="polite"></ul>
+  <div id="editBanner" class="edit-banner hidden">MODALITÀ MODIFICA ATTIVA – i pin sono trascinabili. Uscita automatica dopo 5 minuti.</div>
+  <div class="map-layout">
+    <div id="map" aria-label="Mappa"></div>
+    <aside id="peoplePanel" class="people-panel" aria-label="Operatori in servizio">
+      <h2>Utenti in servizio</h2>
+      <ul id="userList" class="user-list"><li class="user-empty">Nessun operatore in servizio</li></ul>
+      <section id="guestMapSection" class="guest-map-section hidden"><h2>Ospiti</h2><ul id="guestMapList" class="user-list"></ul></section>
+    </aside>
+  </div>
+  <p class="hint" id="gpsHint">La posizione viene condivisa solo durante il servizio. Nel browser, il sistema può sospendere il GPS quando l'app passa in secondo piano; per il tracciamento continuo usare l'app mobile nativa.</p>
+</section>
+</main>
+<dialog id="pinDialog">
+  <form method="dialog" class="dialog-head"><h2 id="pinTitle">Scheda pin</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <div id="pinBody"></div>
+</dialog>
+<dialog id="editDialog">
+  <form id="pinForm">
+    <h2 id="pinFormHeading">Nuovo pin</h2>
+    <div class="pin-geocode-box">
+      <label>Cerca indirizzo geografico<div class="inline-search"><input id="pinAddressSearch" type="search" placeholder="Es. Via Roma 10, Livorno"><button type="button" id="pinAddressSearchBtn" class="secondary">Cerca</button></div></label>
+      <ul id="pinAddressResults" class="address-results hidden" aria-live="polite"></ul>
+    </div>
+    <label>Titolo<input id="pinName" maxlength="120" required></label>
+    <label>Descrizione<textarea id="pinDescription" rows="4"></textarea></label>
+    <label>Icona<select id="pinIcon"></select></label>
+    <label>Colore<input id="pinColor" type="color" value="#dc2626"></label>
+    <label>Latitudine<input id="pinLat" type="number" step="0.000001" required></label>
+    <label>Longitudine<input id="pinLng" type="number" step="0.000001" required></label>
+    <label>Stato<select id="pinState"><option value="attivo">Attivo</option><option value="chiuso">Chiuso</option></select></label>
+    <div class="actions"><button type="submit">Salva</button><button type="button" class="secondary" id="cancelPin">Annulla</button></div>
+  </form>
+</dialog>
+<dialog id="iconDialog">
+  <form method="dialog" class="dialog-head"><h2>Scegli la tua icona</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <p>La scelta appare accanto al tuo nome e sulla mappa.</p>
+  <div id="iconPicker" class="icon-picker" role="group" aria-label="Icone disponibili"></div>
+</dialog>
+<dialog id="notifDialog">
+  <form method="dialog" class="dialog-head"><h2>Notifiche pin</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <div class="notif-controls">
+    <label class="checkbox-row"><input id="browserNotifToggle" type="checkbox"><span>Notifiche di sistema del browser</span></label>
+    <div class="actions compact-actions">
+      <button type="button" id="markAllReadBtn" class="secondary">Segna tutte come lette</button>
+      <button type="button" id="clearNotifBtn" class="secondary">Svuota</button>
+    </div>
+  </div>
+  <ul id="notifList" class="notif-list"><li class="user-empty">Nessuna notifica recente</li></ul>
+</dialog>
+<dialog id="infoDialog">
+  <form method="dialog" class="dialog-head"><h2>Informazioni su OCP</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <div class="info-card">
+    <img src="./assets/logo.png" alt="Logo OCP" width="96" height="96">
+    <h3>OCP – Mappa ed Obbiettivi</h3>
+    <p><b>Versione:</b> <span id="infoVersion">1.7</span></p>
+    <p><b>Autore:</b> <span id="infoAuthor">xorse.it</span></p>
+    <p class="hint">PWA per servizi operativi sul campo con backend PHP e mappa Leaflet.</p>
+  </div>
+</dialog>
+<dialog id="usersDialog" class="users-dialog">
+  <form method="dialog" class="dialog-head"><h2>Amministrazione</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <div class="admin-tabs" role="tablist" aria-label="Sezioni amministrazione">
+    <button type="button" class="admin-tab active" data-admin-tab="users" role="tab" aria-selected="true">Utenti</button>
+    <button type="button" class="admin-tab" data-admin-tab="audit" role="tab" aria-selected="false">Registro audit</button>
+    <button type="button" class="admin-tab" data-admin-tab="retention" role="tab" aria-selected="false">Retention</button>
+    <button type="button" class="admin-tab" data-admin-tab="telegram" role="tab" aria-selected="false">Bot Telegram</button>
+  </div>
+  <section id="adminTabUsers" class="admin-tab-panel">
+    <details id="newUserDetails" class="new-user-details">
+      <summary>+ Nuovo utente</summary>
+      <form id="userForm">
+        <label>Nome<input id="userName" maxlength="100" required></label>
+        <label>Email<input id="userEmail" type="email" maxlength="190" required></label>
+        <label>Tipo di account<select id="userRole"><option value="operatore">Operatore</option><option value="ospite">Ospite</option><option value="ufficio">Ufficio</option><option value="admin">Admin</option></select></label>
+        <p id="guestRoleHelp" class="hint hidden">L'ospite vede solo i pin che gli assegni e non condivide la posizione.</p>
+        <label>Password iniziale<input id="userPassword" type="password" minlength="12" autocomplete="new-password" required><small>Almeno 12 caratteri; comunicala all'utente con un canale sicuro.</small></label>
+        <button type="submit">Crea utente</button>
+        <p id="userFormMessage" class="error" role="status"></p>
+      </form>
+    </details>
+    <h3>Account esistenti</h3>
+    <p class="hint">Per un ospite usa “Pin visibili” per cambiare l'accesso. Passando il mouse sul suo nome, i pin non autorizzati vengono attenuati sulla mappa.</p>
+    <ul id="adminUserList" class="admin-user-list"><li>Caricamento…</li></ul>
+  </section>
+  <section id="adminTabAudit" class="admin-tab-panel hidden">
+    <div class="audit-filters">
+      <select id="auditActionFilter" aria-label="Filtra per azione"><option value="">Tutte le azioni</option></select>
+      <select id="auditUserFilter" aria-label="Filtra per utente"><option value="">Tutti gli utenti</option></select>
+      <input id="auditSearch" type="search" placeholder="Cerca nei dettagli o oggetto…" aria-label="Cerca nel registro audit">
+      <select id="auditLimit" aria-label="Numero massimo righe"><option value="50">50 righe</option><option value="100" selected>100 righe</option><option value="200">200 righe</option></select>
+      <button type="button" id="auditRefreshBtn" class="secondary">Aggiorna</button>
+    </div>
+    <ul id="auditLogList" class="audit-log-list"><li>Seleziona per caricare…</li></ul>
+  </section>
+  <section id="adminTabRetention" class="admin-tab-panel hidden">
+    <p id="retentionSchemaWarning" class="error hidden"></p>
+    <p class="hint">Configura i giorni di conservazione automatica approvati dal titolare del trattamento. Imposta <b>0</b> per disabilitare la cancellazione automatica di una tabella.</p>
+    <form id="retentionForm" class="retention-form">
+      <div class="retention-grid">
+        <label>Storico posizioni (giorni)<input id="retentionPosDays" type="number" min="0" max="3650" required><small>Tabella <code>position_log</code> (0 = disattivato)</small></label>
+        <label>Registro audit (giorni)<input id="retentionAuditDays" type="number" min="0" max="3650" required><small>Tabella <code>audit_logs</code> (0 = disattivato)</small></label>
+        <label>Tentativi login falliti (giorni)<input id="retentionLoginDays" type="number" min="1" max="365" required><small>Tabella <code>login_attempts</code> (1-365)</small></label>
+        <label>Token scaduti (giorni dopo scadenza)<input id="retentionTokenDays" type="number" min="0" max="365" required><small>Tabella <code>auth_tokens</code> (0 = disattivato)</small></label>
+      </div>
+      <label class="checkbox-row"><input id="retentionAutoEnabled" type="checkbox"><span>Esecuzione automatica periodica attiva</span></label>
+      <div class="actions">
+        <button type="submit">Salva impostazioni</button>
+        <button type="button" id="runRetentionBtn" class="warning">Esegui pulizia ora</button>
+      </div>
+      <p id="retentionMessage" class="error" role="status"></p>
+    </form>
+    <div id="retentionStats" class="retention-stats"></div>
+  </section>
+  <section id="adminTabTelegram" class="admin-tab-panel hidden">
+    <p id="telegramSchemaWarning" class="error hidden"></p>
+    <p class="hint">Configura un bot Telegram per inviare in tempo reale gli eventi di audit selezionati verso una chat o un gruppo.</p>
+    <form id="telegramForm" class="telegram-form">
+      <label class="checkbox-row"><input id="telegramEnabled" type="checkbox"><span>Abilita invio messaggi audit su Telegram</span></label>
+      <label>Bot Token<input id="telegramToken" type="password" autocomplete="off" placeholder="Incolla il token di BotFather (es. 123456789:AAH...)"><small id="telegramTokenStatus">Nessun token salvato.</small></label>
+      <label class="checkbox-row hidden" id="telegramClearTokenWrap"><input id="telegramClearToken" type="checkbox"><span>Rimuovi token salvato</span></label>
+      <label>Chat ID destinatario<input id="telegramChatId" type="text" placeholder="Es. -1001234567890 oppure 123456789 o @canale"><small>Aggiungi il bot al gruppo/canale e inserisci l'ID numerico della chat.</small></label>
+      <fieldset class="telegram-events-box">
+        <legend>Eventi da notificare</legend>
+        <div class="actions compact-actions">
+          <button type="button" id="tgSelectAllBtn" class="secondary">Tutti</button>
+          <button type="button" id="tgSelectCoreBtn" class="secondary">Principali</button>
+          <button type="button" id="tgSelectNoneBtn" class="secondary">Nessuno</button>
+        </div>
+        <div id="telegramEventsGrid" class="telegram-events-grid"></div>
+      </fieldset>
+      <div class="actions">
+        <button type="submit">Salva configurazione</button>
+        <button type="button" id="telegramTestBtn" class="secondary">Invia messaggio di test</button>
+      </div>
+      <p id="telegramMessage" class="error" role="status"></p>
+    </form>
+  </section>
+</dialog>
+<dialog id="userEditDialog">
+  <form id="userEditForm">
+    <div class="dialog-head"><h2>Modifica utente</h2><button type="button" class="close" id="closeUserEdit" aria-label="Chiudi">×</button></div>
+    <label>Nome<input id="editUserName" maxlength="100" required></label>
+    <label>Email<input id="editUserEmail" type="email" maxlength="190" required></label>
+    <label>Tipo di account<select id="editUserRole"><option value="operatore">Operatore</option><option value="ospite">Ospite</option><option value="ufficio">Ufficio</option><option value="admin">Admin</option></select></label>
+    <label class="checkbox-row"><input id="editUserActive" type="checkbox"><span>Account attivo</span></label>
+    <p id="userEditSelfHint" class="hint hidden">Non puoi disattivare o cambiare ruolo al tuo account.</p>
+    <p id="userEditMessage" class="error" role="status"></p>
+    <div class="actions"><button type="submit">Salva modifiche</button><button type="button" class="secondary" id="cancelUserEdit">Annulla</button></div>
+  </form>
+</dialog>
+<dialog id="passwordDialog">
+  <form id="passwordForm">
+    <div class="dialog-head"><h2 id="passwordDialogHeading">Reimposta password</h2><button type="button" class="close" id="closePasswordReset" aria-label="Chiudi">×</button></div>
+    <p class="hint">Tutte le sessioni attive dell'utente verranno revocate al salvataggio.</p>
+    <label>Nuova password<input id="resetPasswordInput" type="password" minlength="12" maxlength="255" autocomplete="new-password" required><small>Almeno 12 caratteri; comunicala all'utente con un canale sicuro.</small></label>
+    <div class="actions compact-actions">
+      <button type="button" id="toggleResetPasswordBtn" class="secondary">Mostra</button>
+      <button type="button" id="generatePasswordBtn" class="secondary">Genera casuale</button>
+    </div>
+    <p id="passwordFormMessage" class="error" role="status"></p>
+    <div class="actions"><button type="submit">Salva nuova password</button><button type="button" class="secondary" id="cancelPasswordReset">Annulla</button></div>
+  </form>
+</dialog>
+<dialog id="accessDialog" class="access-dialog">
+  <form method="dialog" class="dialog-head"><h2 id="accessHeading">Pin visibili all'ospite</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <p>Seleziona i pin sulla mappa, dalla lista oppure cercandoli per testo. Le tre modalità aggiornano la stessa selezione.</p>
+  <label>Cerca pin<input id="accessPinSearch" type="search" placeholder="Titolo o descrizione"></label>
+  <div class="access-layout"><div id="accessMap" aria-label="Seleziona pin dalla mappa"></div><ul id="accessPinList" class="access-pin-list"></ul></div>
+  <div class="actions"><button id="saveAccess" type="button">Salva pin autorizzati</button><button id="cancelAccess" type="button" class="secondary">Annulla</button></div>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="./assets/config.js"></script>
+<script src="./assets/app.js"></script>
+</body>
+</html>

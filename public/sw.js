@@ -1,7 +1,7 @@
-const CACHE='ocp-shell-v5';
+const CACHE='ocp-shell-v7';
 const scopeUrl=new URL('./',self.registration.scope);
 const asset=name=>new URL(name,scopeUrl).href;
-const SHELL=[asset('./'),asset('assets/style.css'),asset('assets/style-extra.css'),asset('assets/app.js'),asset('assets/config.js'),asset('manifest.webmanifest')];
+const SHELL=[asset('./'),asset('app.html'),asset('assets/style.css'),asset('assets/style-extra.css'),asset('assets/login.js'),asset('assets/app.js'),asset('assets/config.js'),asset('assets/logo.png'),asset('assets/icon-192.png'),asset('assets/icon-512.png'),asset('manifest.webmanifest')];
 const API_PREFIX=new URL('api/',scopeUrl).pathname;
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>(k.startsWith('osservazione-shell-')||k.startsWith('ocp-shell-'))&&k!==CACHE).map(k=>caches.delete(k))))));

@@ -14,12 +14,19 @@ await rm(webDir, { recursive: true, force: true });
 await mkdir(webDir, { recursive: true });
 await cp(publicDir, webDir, { recursive: true });
 
-const indexPath = resolve(webDir, 'index.html');
-let html = await readFile(indexPath, 'utf8');
+const loginIndexPath = resolve(webDir, 'index.html');
+let loginHtml = await readFile(loginIndexPath, 'utf8');
+const expectedLogin = '<script src="./assets/config.js"></script>\n<script src="./assets/login.js"></script>';
+if (!loginHtml.includes(expectedLogin)) throw new Error('Sequenza script non riconosciuta in public/index.html');
+loginHtml = loginHtml.replace(expectedLogin, `<script>window.OBSERVAZIONE_API_BASE=${JSON.stringify(apiBase)};</script>\n<script src="./assets/config.js"></script>\n<script src="./assets/login.js"></script>`);
+await writeFile(loginIndexPath, loginHtml);
+
+const appPath = resolve(webDir, 'app.html');
+let html = await readFile(appPath, 'utf8');
 const expected = '<script src="./assets/config.js"></script>\n<script src="./assets/app.js"></script>';
-if (!html.includes(expected)) throw new Error('Sequenza script non riconosciuta in public/index.html');
+if (!html.includes(expected)) throw new Error('Sequenza script non riconosciuta in public/app.html');
 html = html.replace(expected, `<script>window.OBSERVAZIONE_API_BASE=${JSON.stringify(apiBase)};</script>\n<script src="./assets/config.js"></script>\n<script src="./native-entry.js"></script>\n<script src="./assets/app.js"></script>`);
-await writeFile(indexPath, html);
+await writeFile(appPath, html);
 
 await build({
   entryPoints: [resolve(mobileDir, 'native-entry.js')],

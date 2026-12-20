@@ -54,12 +54,142 @@ function captureTime(string $tmp,string $mime,string $manual,array $config): ?st
   $dt=DateTimeImmutable::createFromFormat('!Y:m:d H:i:s',$raw,$sourceZone);
   return $dt?$dt->setTimezone($timezone)->format('Y-m-d H:i:s'):null;
 }
+function httpRequest(string $url,string $method='GET',array $headers=[],?string $body=null,int $timeout=4): array {
+  if(function_exists('curl_init')){
+    $ch=curl_init($url);
+    curl_setopt_array($ch,[
+      CURLOPT_RETURNTRANSFER=>true,
+      CURLOPT_CUSTOMREQUEST=>$method,
+      CURLOPT_TIMEOUT=>$timeout,
+      CURLOPT_CONNECTTIMEOUT=>3,
+      CURLOPT_HTTPHEADER=>$headers,
+      CURLOPT_FOLLOWLOCATION=>true,
+      CURLOPT_MAXREDIRS=>2,
+    ]);
+    if($body!==null)curl_setopt($ch,CURLOPT_POSTFIELDS,$body);
+    $resp=curl_exec($ch);
+    $status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
+    $err=curl_error($ch);
+    curl_close($ch);
+    return ['ok'=>$resp!==false&&$status>=200&&$status<300,'status'=>$status,'body'=>$resp===false?'':(string)$resp,'error'=>$err];
+  }
+  $opts=['http'=>['method'=>$method,'timeout'=>$timeout,'ignore_errors'=>true,'header'=>implode("\r\n",$headers)]];
+  if($body!==null)$opts['http']['content']=$body;
+  $ctx=stream_context_create($opts);
+  $resp=@file_get_contents($url,false,$ctx);
+  $status=0;
+  $respHeaders=function_exists('http_get_last_response_headers')?http_get_last_response_headers():($http_response_header??[]);
+  if(isset($respHeaders[0])&&preg_match('/\s(\d{3})\s/',$respHeaders[0],$m))$status=(int)$m[1];
+  return ['ok'=>$resp!==false&&$status>=200&&$status<300,'status'=>$status,'body'=>$resp===false?'':(string)$resp,'error'=>$resp===false?'Richiesta HTTP fallita':''];
+}
+function telegramAvailableEvents(): array {
+  return [
+    'login'=>'Accesso utente',
+    'login_fallito'=>'Accesso fallito',
+    'logout'=>'Disconnessione utente',
+    'turno_iniziato'=>'Inizio servizio',
+    'turno_terminato'=>'Fine servizio',
+    'pin_creato'=>'Aggiunta pin',
+    'pin_modificato'=>'Modifica pin',
+    'pin_spostato'=>'Spostamento pin',
+    'commento_creato'=>'Inserimento commento',
+    'foto_caricata'=>'Caricamento foto',
+    'utente_creato'=>'Creazione utente',
+    'utente_modificato'=>'Modifica/disabilitazione utente',
+    'utente_eliminato'=>'Eliminazione utente',
+    'password_reimpostata'=>'Reset password',
+    'permessi_pin_ospite_modificati'=>'Permessi pin ospite',
+    'retention_eseguita'=>'Pulizia retention manuale',
+    'retention_automatica'=>'Pulizia retention automatica',
+    'retention_cron'=>'Pulizia retention cron',
+  ];
+}
+function telegramSettings(PDO $db): array {
+  $saved=readAppSettings($db);
+  $defaultEvents=['login','turno_iniziato','pin_creato','pin_modificato','pin_spostato','commento_creato'];
+  $events=$defaultEvents;
+  if(array_key_exists('telegram_events',$saved)){
+    $decoded=json_decode((string)$saved['telegram_events'],true);
+    if(is_array($decoded)){
+      $valid=array_keys(telegramAvailableEvents());
+      $events=array_values(array_intersect($decoded,$valid));
+    }
+  }
+  return [
+    'schema_ready'=>appSettingsExists($db),
+    'enabled'=>($saved['telegram_enabled']??'0')==='1',
+    'bot_token'=>trim((string)($saved['telegram_bot_token']??'')),
+    'chat_id'=>trim((string)($saved['telegram_chat_id']??'')),
+    'events'=>$events,
+  ];
+}
+function telegramPublicSettings(PDO $db): array {
+  $s=telegramSettings($db);
+  $tok=$s['bot_token'];
+  $preview='';
+  if($tok!==''){
+    $preview=strlen($tok)>10?substr($tok,0,6).'…'.substr($tok,-4):'***';
+  }
+  return [
+    'schema_ready'=>$s['schema_ready'],
+    'enabled'=>$s['enabled'],
+    'has_token'=>$tok!=='',
+    'token_preview'=>$preview,
+    'chat_id'=>$s['chat_id'],
+    'events'=>$s['events'],
+    'available_events'=>telegramAvailableEvents(),
+  ];
+}
+function sendTelegramMessage(string $token,string $chatId,string $html): array {
+  $payload=json_encode(['chat_id'=>$chatId,'text'=>$html,'parse_mode'=>'HTML','disable_web_page_preview'=>true],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+  $res=httpRequest("https://api.telegram.org/bot{$token}/sendMessage",'POST',['Content-Type: application/json'],$payload,3);
+  $decoded=json_decode($res['body'],true);
+  if(!$res['ok']||empty($decoded['ok'])){
+    $desc=is_array($decoded)?(string)($decoded['description']??'Errore Telegram'):($res['error']?:'Errore HTTP '.$res['status']);
+    return ['ok'=>false,'error'=>$desc];
+  }
+  return ['ok'=>true];
+}
+function sendTelegramAudit(PDO $db,array $config,?int $uid,string $action,?string $type,?int $id,array $details): void {
+  try{
+    if($action==='telegram_configurato'||!appSettingsExists($db))return;
+    $tg=telegramSettings($db);
+    if(!$tg['enabled']||$tg['bot_token']===''||$tg['chat_id']===''||!in_array($action,$tg['events'],true))return;
+    $labels=telegramAvailableEvents();
+    $label=$labels[$action]??$action;
+    $escHtml=static fn(string $v): string => htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $actor='Sistema / Anonimo';
+    if($uid!==null){
+      $q=$db->prepare('SELECT nome FROM users WHERE id=?');$q->execute([$uid]);
+      $n=$q->fetchColumn();
+      if($n!==false)$actor=(string)$n;
+    }
+    $target='';
+    if($type==='pin'&&$id!==null){
+      $q=$db->prepare('SELECT titolo FROM pins WHERE id=?');$q->execute([$id]);
+      $t=$q->fetchColumn();
+      $target=$t!==false?("Pin #{$id}: ".$t):"Pin #{$id}";
+    }elseif($type!==null){
+      $target=$id!==null?"{$type} #{$id}":$type;
+    }
+    $tzName=(string)($config['app']['timezone']??'Europe/Rome');
+    try{$dt=new DateTimeImmutable('now',new DateTimeZone($tzName));}catch(Throwable){$dt=new DateTimeImmutable('now');}
+    $lines=['<b>[OCP] '.$escHtml($label).'</b>','<b>Utente:</b> '.$escHtml($actor)];
+    if($target!=='')$lines[]='<b>Oggetto:</b> '.$escHtml($target);
+    if($details)$lines[]='<b>Dettagli:</b> <code>'.$escHtml((string)json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)).'</code>';
+    $lines[]='<b>Data:</b> '.$escHtml($dt->format('d/m/Y H:i:s'));
+    sendTelegramMessage($tg['bot_token'],$tg['chat_id'],implode("\n",$lines));
+  }catch(Throwable $e){
+    error_log('[ocp-telegram] '.$e->getMessage());
+  }
+}
 function audit(PDO $db,array $config,?int $uid,string $action,?string $type=null,?int $id=null,array $details=[]): void {
   $key=(string)($config['app']['audit_hash_key']??'');
   $ip=$_SERVER['REMOTE_ADDR']??'';
   $ipHash=$key!==''&&$ip!==''?hash_hmac('sha256',$ip,$key):null;
   $q=$db->prepare('INSERT INTO audit_logs(user_id,azione,tipo_oggetto,oggetto_id,dettagli,ip_hash) VALUES(?,?,?,?,?,?)');
   $q->execute([$uid,$action,$type,$id,$details?json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES):null,$ipHash]);
+  sendTelegramAudit($db,$config,$uid,$action,$type,$id,$details);
 }
 function appSettingsExists(PDO $db): bool {
   static $cached=null;
@@ -430,6 +560,90 @@ try {
     role($u,['admin']);
     $res=executeRetention($pdo,$config,(int)$u['id'],'retention_eseguita');
     out(200,['ok'=>true,'result'=>$res,'settings'=>retentionSettings($pdo,$config),'stats'=>retentionStats($pdo)]);
+  }
+  if($path==='/maintenance/telegram'&&$method==='GET'){
+    role($u,['admin']);
+    out(200,['settings'=>telegramPublicSettings($pdo)]);
+  }
+  if($path==='/maintenance/telegram'&&$method==='PUT'){
+    role($u,['admin']);
+    if(!appSettingsExists($pdo))out(409,['error'=>'Tabella app_settings mancante: esegui prima database/upgrade-v1.5.sql']);
+    $b=body();
+    $enabled=!empty($b['enabled']);
+    $chatId=trim((string)($b['chat_id']??''));
+    $clearToken=!empty($b['clear_token']);
+    $newToken=trim((string)($b['bot_token']??''));
+    $current=telegramSettings($pdo);
+    $finalToken=$clearToken?'':($newToken!==''?$newToken:$current['bot_token']);
+    if($enabled){
+      need($finalToken!==''&&preg_match('/^\d{6,12}:[A-Za-z0-9_-]{20,}$/',$finalToken),'Token bot Telegram non valido');
+      need($chatId!==''&&preg_match('/^(?:-?\d+|@[A-Za-z0-9_]{5,})$/',$chatId),'Chat ID Telegram non valido');
+    }else{
+      if($newToken!=='')need((bool)preg_match('/^\d{6,12}:[A-Za-z0-9_-]{20,}$/',$newToken),'Token bot Telegram non valido');
+      if($chatId!=='')need((bool)preg_match('/^(?:-?\d+|@[A-Za-z0-9_]{5,})$/',$chatId),'Chat ID Telegram non valido');
+    }
+    $rawEvents=$b['events']??[];
+    need(is_array($rawEvents),'Elenco eventi non valido');
+    $validEvents=array_keys(telegramAvailableEvents());
+    $events=array_values(array_unique(array_intersect(array_map('strval',$rawEvents),$validEvents)));
+    saveAppSetting($pdo,'telegram_enabled',$enabled?'1':'0');
+    saveAppSetting($pdo,'telegram_bot_token',$finalToken);
+    saveAppSetting($pdo,'telegram_chat_id',$chatId);
+    saveAppSetting($pdo,'telegram_events',json_encode($events,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    audit($pdo,$config,(int)$u['id'],'telegram_configurato','telegram',null,['enabled'=>$enabled,'events_count'=>count($events)]);
+    out(200,['ok'=>true,'settings'=>telegramPublicSettings($pdo)]);
+  }
+  if($path==='/maintenance/telegram/test'&&$method==='POST'){
+    role($u,['admin']);
+    $b=body();
+    $saved=telegramSettings($pdo);
+    $token=trim((string)($b['bot_token']??''))?:$saved['bot_token'];
+    $chatId=trim((string)($b['chat_id']??''))?:$saved['chat_id'];
+    need($token!==''&&$chatId!=='','Inserisci e salva prima Bot Token e Chat ID');
+    $msg="<b>[OCP] Messaggio di test</b>\nConfigurazione bot Telegram verificata da <b>".htmlspecialchars((string)$u['nome'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')."</b>.";
+    $res=sendTelegramMessage($token,$chatId,$msg);
+    if(!$res['ok'])out(502,['error'=>'Invio Telegram fallito: '.$res['error']]);
+    out(200,['ok'=>true]);
+  }
+  if($path==='/geocode/search'&&$method==='GET'){
+    $q=trim((string)($_GET['q']??''));
+    need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
+    $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
+    $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
+    $rows=json_decode($res['body'],true);
+    if(!is_array($rows))$rows=[];
+    $items=array_map(static fn($r)=>[
+      'display_name'=>(string)($r['display_name']??''),
+      'lat'=>isset($r['lat'])?(float)$r['lat']:null,
+      'lng'=>isset($r['lon'])?(float)$r['lon']:null,
+      'type'=>(string)($r['type']??''),
+    ],$rows);
+    $items=array_values(array_filter($items,static fn($r)=>$r['display_name']!==''&&$r['lat']!==null&&$r['lng']!==null));
+    out(200,['items'=>$items]);
+  }
+  if($path==='/geocode/reverse'&&$method==='GET'){
+    [$lat,$lng]=coords($_GET);
+    $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
+    $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
+    $data=json_decode($res['body'],true);
+    if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
+    $addr=$data['address']??[];
+    $parts=[];
+    $road=trim((string)($addr['road']??$addr['pedestrian']??$addr['footway']??$addr['path']??''));
+    $house=trim((string)($addr['house_number']??''));
+    if($road!=='')$parts[]=$house!==''?"$road, $house":$road;
+    $city=trim((string)($addr['city']??$addr['town']??$addr['village']??$addr['municipality']??$addr['hamlet']??''));
+    $postcode=trim((string)($addr['postcode']??''));
+    $cityLine=trim(($postcode!==''?$postcode.' ':'').$city);
+    if($cityLine!=='')$parts[]=$cityLine;
+    $prov=trim((string)($addr['county']??$addr['state_district']??$addr['state']??''));
+    if($prov!==''&&$prov!==$city)$parts[]=$prov;
+    $formatted=$parts?implode(' – ',$parts):(string)($data['display_name']??'');
+    out(200,['address'=>$formatted,'display_name'=>(string)($data['display_name']??$formatted)]);
   }
   out(404,['error'=>'Endpoint non trovato']);
 } catch(Throwable $e) {

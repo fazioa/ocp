@@ -11,8 +11,15 @@
 - `docs/INSTALL-ARUBA.md`
 - `public/.htaccess`
 - `public/api/index.php`
+- `public/app.html`
 - `public/assets/app.js`
+- `public/assets/apple-touch-icon.png`
 - `public/assets/config.js`
+- `public/assets/icon-64.png`
+- `public/assets/icon-192.png`
+- `public/assets/icon-512.png`
+- `public/assets/login.js`
+- `public/assets/logo.png`
 - `public/assets/style.css`
 - `public/assets/style-extra.css`
 - `public/index.html`

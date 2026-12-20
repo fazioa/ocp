@@ -1,6 +1,10 @@
 // Satellite opzionale. Verificare termini e attribuzione del provider prima dell'attivazione.
 const appRoot = new URL('./', document.baseURI);
 window.APP_CONFIG = {
+  appName: 'OCP',
+  appVersion: '1.7',
+  // Personalizza il nome autore mostrato nella pagina di accesso e nella finestra Info.
+  authorName: 'xorse.it',
   apiBase: window.OBSERVAZIONE_API_BASE || new URL('api', appRoot).pathname.replace(/\/$/, ''),
   serviceWorkerUrl: new URL('sw.js', appRoot).pathname,
   pollMs: 8000,

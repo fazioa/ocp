@@ -1,6 +1,6 @@
 # OCP – PWA per servizi sul campo
 
-Versione 1.6 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
+Versione 1.7 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 
 ## Struttura
 
@@ -51,7 +51,9 @@ Principali rotte:
 - `GET/POST/PUT/DELETE /users` e `PUT /users/{id}/password` (admin)
 - `GET/PUT /users/{id}/pins` (admin, assegnazione dei pin visibili a un ospite)
 - `GET /users/audit` (admin, fino a 200 eventi con filtri `azione`, `user_id`, `q`)
-- `GET/PUT /maintenance/retention` e `POST /maintenance/retention/run` (admin, configurazione ed esecuzione pulizia)
+- `GET/PUT /maintenance/retention`, `POST /maintenance/retention/run` (admin, configurazione ed esecuzione pulizia)
+- `GET/PUT /maintenance/telegram`, `POST /maintenance/telegram/test` (admin, configurazione bot Telegram audit)
+- `GET /geocode/search`, `GET /geocode/reverse` (ricerca e reverse geocoding indirizzi via Nominatim)
 - `POST /cron/retention` (opzionale con header `X-Cron-Token` configurato)
 
 Il login limita i tentativi per IP e indirizzo email (valori in `config.php`), con un intervallo massimo di 15 minuti per default. Il database deve includere le tabelle `login_attempts` e `audit_logs`. Le sessioni vengono revocate quando un amministratore modifica un account o reimposta la password. Configurare `app.audit_hash_key` con una chiave casuale segreta di almeno 32 caratteri.
