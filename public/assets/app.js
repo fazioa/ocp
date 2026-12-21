@@ -37,9 +37,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.4';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.5';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.4'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.5'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -473,7 +473,7 @@ async function saveGuestPinAccess(){
 }
 function renderNotifications(){
   const unread=pinNotifications.filter(n=>!n.read).length;
-  for(const badge of [$('notifBadge'),$('notifBadgeParams')]){
+  for(const badge of [$('notifBadge'),$('notifBadgeParams'),$('notifBadgeMenu')]){
     if(!badge)continue;
     badge.textContent=String(unread);
     badge.classList.toggle('hidden',unread===0);

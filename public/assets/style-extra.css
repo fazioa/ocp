@@ -118,3 +118,17 @@ button.danger{background:#b91c1c;color:#fff}
 .main-menu{position:absolute;top:calc(100% + 8px);right:0;min-width:220px;background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 12px 32px #0f172a33;padding:6px;z-index:1500;display:flex;flex-direction:column}
 .main-menu-item{background:transparent;color:#0f172a;text-align:left;padding:12px;border-radius:8px;font-weight:600}
 .main-menu-item:hover{background:#f1f5f9}
+
+/* Desktop: menu lineare in cima alla pagina, senza hamburger */
+@media(min-width:769px){
+  .main-menu-btn{display:none}
+  .main-menu-wrap{margin-left:8px}
+  .main-menu{position:static;min-width:0;background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;flex-direction:row;align-items:center;gap:4px}
+  .main-menu.hidden{display:flex!important}
+  .main-menu-item{color:#fff;padding:8px 12px;white-space:nowrap}
+  .main-menu-item:hover{background:rgba(255,255,255,.14)}
+  .main-menu-item .notif-badge{margin-left:6px;vertical-align:middle}
+}
+@media(max-width:768px){
+  .main-menu-item .notif-badge{display:none}
+}
