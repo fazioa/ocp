@@ -6,6 +6,7 @@ let me = null, map = null, pinLayer = null, userLayer = null, baseLayer = null, 
 let pins = new Map(), editMode = false, editTimer = null, shiftActive = false, gpsWatch = null, nativeGpsWatch = null, wakeLockSentinel = null, nativeGpsSequence = 0, pollTimer = null;
 let accessMap=null, accessLayer=null, accessPins=[], accessSelected=new Set(), accessUserId=null, hoverDeniedPinIds=null, hoverGuestId=null;
 let adminUsersCache=[], editUserId=null, passwordUserId=null, activeAdminTab='users';
+let mapSettings={breadcrumbs_enabled:true,breadcrumbs_count:100,breadcrumbs_min_distance_m:10,breadcrumbs_size:4,breadcrumbs_opacity:.65,show_direction:true,show_speed:true,stopped_threshold_kmh:2};
 let initialPinsLoaded=false, pinNotifications=[], ignoreNextNotifyPinIds=new Set(), reverseAddressCache=new Map(), currentShownPinId=null, searchMarker=null;
 const CORE_TELEGRAM_EVENTS=['login','turno_iniziato','pin_creato','pin_modificato','pin_spostato','commento_creato'];
 const iconInfo = id => window.APP_ICONS.find(x=>x.id===id) || window.APP_ICONS[0];
@@ -36,9 +37,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.7';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.7'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -92,6 +93,7 @@ const AUDIT_LABELS = {
   retention_eseguita: 'Retention eseguita',
   retention_automatica: 'Retention automatica',
   retention_cron: 'Retention cron',
+  mappa_configurata: 'Impostazioni mappa',
 };
 const auditActionLabel = a => AUDIT_LABELS[a] || a;
 function renderUserActions(u){
@@ -371,6 +373,48 @@ async function testTelegramSettings(){
     toast('Messaggio Telegram di test inviato');
   }catch(err){$('telegramMessage').textContent=err.message;}
 }
+
+async function loadMapSettings(){
+  $('mapSettingsMessage').textContent='';
+  try{
+    const r=await api('/maintenance/map');
+    const s=r.settings||{};
+    mapSettings={...mapSettings,...s};
+    $('mapShowDirection').checked=!!s.show_direction;
+    $('mapShowSpeed').checked=!!s.show_speed;
+    $('mapBreadcrumbsEnabled').checked=!!s.breadcrumbs_enabled;
+    $('mapBreadcrumbsCount').value=s.breadcrumbs_count??100;
+    $('mapBreadcrumbsMinDistance').value=s.breadcrumbs_min_distance_m??10;
+    $('mapBreadcrumbsSize').value=s.breadcrumbs_size??4;
+    $('mapBreadcrumbsOpacity').value=s.breadcrumbs_opacity??.65;
+    $('mapStoppedThreshold').value=s.stopped_threshold_kmh??2;
+    const warn=$('mapSettingsSchemaWarning');
+    const ready=!!s.schema_ready;
+    warn.classList.toggle('hidden',ready);
+    warn.textContent=ready?'':'Tabella app_settings non trovata: esegui database/upgrade-v1.5.sql per salvare le impostazioni della mappa.';
+    $('mapSettingsForm').querySelector('button[type="submit"]').disabled=!ready;
+  }catch(err){$('mapSettingsMessage').textContent=err.message;}
+}
+async function saveMapSettings(e){
+  e.preventDefault();$('mapSettingsMessage').textContent='';
+  const body={
+    show_direction:$('mapShowDirection').checked,
+    show_speed:$('mapShowSpeed').checked,
+    breadcrumbs_enabled:$('mapBreadcrumbsEnabled').checked,
+    breadcrumbs_count:Number($('mapBreadcrumbsCount').value),
+    breadcrumbs_min_distance_m:Number($('mapBreadcrumbsMinDistance').value),
+    breadcrumbs_size:Number($('mapBreadcrumbsSize').value),
+    breadcrumbs_opacity:Number($('mapBreadcrumbsOpacity').value),
+    stopped_threshold_kmh:Number($('mapStoppedThreshold').value),
+  };
+  try{
+    const r=await api('/maintenance/map',{method:'PUT',body:JSON.stringify(body)});
+    mapSettings={...mapSettings,...(r.settings||body)};
+    $('mapSettingsMessage').textContent='Impostazioni mappa salvate.';
+    toast('Impostazioni mappa salvate');
+    await refresh();
+  }catch(err){$('mapSettingsMessage').textContent=err.message;}
+}
 function setAdminTab(tab){
   activeAdminTab=tab;
   document.querySelectorAll('.admin-tab').forEach(b=>{
@@ -382,10 +426,12 @@ function setAdminTab(tab){
   $('adminTabAudit').classList.toggle('hidden',tab!=='audit');
   $('adminTabRetention').classList.toggle('hidden',tab!=='retention');
   $('adminTabTelegram').classList.toggle('hidden',tab!=='telegram');
+  $('adminTabMap').classList.toggle('hidden',tab!=='map');
   if(tab==='users')loadAdminUsers();
   else if(tab==='audit')loadAuditLogs();
   else if(tab==='retention')loadRetention();
   else if(tab==='telegram')loadTelegramSettings();
+  else if(tab==='map')loadMapSettings();
 }
 async function previewGuestPins(id){
   try{const r=await api(`/users/${id}/pins`);if(hoverGuestId!==id)return;hoverDeniedPinIds=new Set((r.allowed||[]).map(Number));pinLayer.clearLayers();drawPins([...pins.values()]);}
@@ -539,22 +585,63 @@ async function refresh() {
     const items=pr.items || [];
     detectPinChanges(items);
     pinLayer.clearLayers(); pins.clear(); drawPins(items);
+    if(ur.map_settings)mapSettings={...mapSettings,...ur.map_settings};
     drawUsers(ur.items || []);
     drawGuestMapUsers(gr.items||[]);
     $('status').textContent=`Aggiornamento ${new Date().toLocaleTimeString()}`;
   } catch(err){ if(err.message.includes('Autentic')) logout(); else $('status').textContent=err.message; }
 }
+const USER_TRAIL_COLORS=['#16a34a','#2563eb','#dc2626','#9333ea','#ea580c','#0891b2','#db2777','#65a30d'];
+function userTrailColor(userId){return USER_TRAIL_COLORS[Math.abs(Number(userId)||0)%USER_TRAIL_COLORS.length];}
+function formatSpeedKmh(value){
+  const n=Number(value);
+  if(!Number.isFinite(n))return '— km/h';
+  return `${n<10?n.toFixed(1).replace('.',','):Math.round(n)} km/h`;
+}
 function drawUsers(items) {
   userLayer.clearLayers();const list=$('userList');
   if(!items.length){list.innerHTML='<li class="user-empty">Nessun operatore in servizio</li>';return;}
+  // Prima le briciole, cosi' restano sotto le icone correnti.
+  if(mapSettings.breadcrumbs_enabled){
+    for(const u of items){
+      const crumbs=Array.isArray(u.briciole)?u.briciole:[];
+      const color=userTrailColor(u.user_id);
+      crumbs.forEach((c,idx)=>{
+        const ageRatio=crumbs.length>1?idx/(crumbs.length-1):1;
+        const opacity=Math.max(.12,Number(mapSettings.breadcrumbs_opacity??.65)*(.25+.75*ageRatio));
+        L.circleMarker([Number(c.lat),Number(c.lng)],{
+          radius:Number(mapSettings.breadcrumbs_size||4),
+          color:'#ffffff',weight:1,fillColor:color,fillOpacity:opacity,opacity,
+          interactive:true,
+        }).bindTooltip(`${esc(u.nome)} · ${esc(displayDateTime(c.data))} · ${esc(formatSpeedKmh(c.velocita_kmh))}`,{direction:'top'})
+          .addTo(userLayer);
+      });
+    }
+  }
   list.innerHTML=items.map(u=>{
     const icon=iconInfo(u.icona),hasPosition=u.lat!==null&&u.lat!==undefined&&u.lng!==null&&u.lng!==undefined&&u.aggiornato_il;
     const age=hasPosition?(Date.now()-new Date(String(u.aggiornato_il).replace(' ','T')).getTime())/60000:Infinity;
     const stale=age>2;const stateClass=!hasPosition?'unknown':stale?'stale':'';
-    const status=!hasPosition?'In attesa della prima posizione':stale?`Non aggiornata · ${esc(displayDateTime(u.aggiornato_il))}`:`Aggiornato · ${esc(displayDateTime(u.aggiornato_il))}`;
+    const moving=hasPosition&&!stale&&!!u.in_movimento;
+    const stopped=hasPosition&&!stale&&!moving;
+    const speedLabel=hasPosition?formatSpeedKmh(u.velocita_kmh):'';
+    const movementLabel=!hasPosition?'':stale?'posizione non aggiornata':moving?`in movimento · ${speedLabel}`:`fermo · ${speedLabel}`;
+    const status=!hasPosition?'In attesa della prima posizione':stale?`Non aggiornata · ${esc(displayDateTime(u.aggiornato_il))}`:`Aggiornato · ${esc(displayDateTime(u.aggiornato_il))} · ${esc(movementLabel)}`;
     if(hasPosition){
-      const markerIcon=L.divIcon({className:'operator-marker',html:`<div class="operator-marker-inner ${stale?'stale':''}">${esc(icon.glyph)}</div>`,iconSize:[34,34],iconAnchor:[17,17]});
-      L.marker([Number(u.lat),Number(u.lng)],{icon:markerIcon}).bindPopup(`<b>${esc(u.nome)}</b><br>${stale?'Non aggiornato':`Aggiornato: ${esc(u.aggiornato_il)}`}`).addTo(userLayer);
+      const heading=Number(u.direzione_gradi);
+      const showArrow=mapSettings.show_direction&&moving&&Number.isFinite(heading);
+      const arrow=showArrow?`<span class="operator-direction-arrow" style="transform:translate(-50%,-50%) rotate(${heading}deg) translateY(-21px)" aria-hidden="true"></span>`:'';
+      const stop=stopped?'<span class="operator-stop-overlay" aria-hidden="true"><span>STOP</span></span>':'';
+      const speed=mapSettings.show_speed?`<span class="operator-speed-label">${esc(speedLabel)}</span>`:'';
+      const markerIcon=L.divIcon({
+        className:'operator-marker',
+        html:`<div class="operator-marker-wrap ${stale?'stale':''} ${moving?'moving':'stopped'}">${arrow}<div class="operator-marker-inner ${stale?'stale':''}"><span class="operator-glyph">${esc(icon.glyph)}</span>${stop}</div>${speed}</div>`,
+        iconSize:[58,58],iconAnchor:[29,29],
+      });
+      const popupState=stale?'Non aggiornato':moving?`In movimento · ${esc(speedLabel)}`:`Fermo · ${esc(speedLabel)}`;
+      L.marker([Number(u.lat),Number(u.lng)],{icon:markerIcon})
+        .bindPopup(`<b>${esc(u.nome)}</b><br>${popupState}<br>Aggiornato: ${esc(displayDateTime(u.aggiornato_il))}`)
+        .addTo(userLayer);
     }
     return `<li class="user-row"><span class="location-dot ${stateClass}" aria-hidden="true"></span><span class="user-glyph" aria-hidden="true">${esc(icon.glyph)}</span><span class="user-row-text"><span class="user-row-name">${esc(u.nome)}</span><span class="user-row-time">${status}</span></span></li>`;
   }).join('');
@@ -647,7 +734,7 @@ function startGps() {
     },async(location,error)=>{
       if(error){console.warn('Background GPS',error);return;}
       if(!location)return;
-      try{await api('/position',{method:'POST',body:JSON.stringify({lat:location.latitude,lng:location.longitude,precisione:location.accuracy})});}
+      try{await api('/position',{method:'POST',body:JSON.stringify({lat:location.latitude,lng:location.longitude,precisione:location.accuracy,velocita_ms:Number.isFinite(location.speed)?location.speed:null,direzione_gradi:Number.isFinite(location.bearing)?location.bearing:(Number.isFinite(location.heading)?location.heading:null)})});}
       catch(err){console.warn(err);}
     })).then(id=>{if(sequence!==nativeGpsSequence||!shiftActive){window.ObsBackgroundGeolocation.removeWatcher({id});return;}nativeGpsWatch=id;})
       .catch(err=>{nativeGpsWatch=null;toast(`GPS in background: ${err.message}`);});
@@ -656,7 +743,7 @@ function startGps() {
   if(!navigator.geolocation){toast('Geolocalizzazione non supportata');return;}
   if(gpsWatch!==null)return;
   gpsWatch=navigator.geolocation.watchPosition(async pos=>{
-    try{await api('/position',{method:'POST',body:JSON.stringify({lat:pos.coords.latitude,lng:pos.coords.longitude,precisione:pos.coords.accuracy})});}
+    try{await api('/position',{method:'POST',body:JSON.stringify({lat:pos.coords.latitude,lng:pos.coords.longitude,precisione:pos.coords.accuracy,velocita_ms:Number.isFinite(pos.coords.speed)?pos.coords.speed:null,direzione_gradi:Number.isFinite(pos.coords.heading)?pos.coords.heading:null})});}
     catch(err){console.warn(err);}
   },err=>toast(`GPS: ${err.message}`),{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
   acquireWakeLock();
@@ -726,6 +813,7 @@ $('auditUserFilter').addEventListener('change',loadAuditLogs);
 $('auditLimit').addEventListener('change',loadAuditLogs);
 $('auditSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadAuditLogs();}});
 $('retentionForm').addEventListener('submit',saveRetention);
+$('mapSettingsForm').addEventListener('submit',saveMapSettings);
 $('runRetentionBtn').addEventListener('click',runRetentionNow);
 $('userRole').addEventListener('change',()=>{$('guestRoleHelp').classList.toggle('hidden',$('userRole').value!=='ospite');});
 $('accessPinSearch').addEventListener('input',renderAccessPins);

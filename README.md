@@ -1,6 +1,6 @@
 # OCP – PWA per servizi sul campo
 
-Versione 1.7 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
+Versione 1.8 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 
 ## Struttura
 
@@ -9,6 +9,7 @@ Versione 1.7 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 - `database/install.sql`: schema MySQL.
 - `database/upgrade-v1.4.sql`: migrazione per ospiti e accesso ai pin.
 - `database/upgrade-v1.5.sql`: migrazione per eliminazione utenti con storico e tabella `app_settings` per la retention.
+- `database/upgrade-v1.8.sql`: migrazione per velocità/direzione GPS e traccia a briciole degli utenti in servizio.
 - `scripts/retention.php`: script CLI opzionale per eseguire la pulizia retention da cron.
 - `docs/DECISIONI.md`: decisioni e limiti noti.
 - `docs/INSTALL-ARUBA.md`: installazione senza SSH/Composer.
@@ -53,6 +54,7 @@ Principali rotte:
 - `GET /users/audit` (admin, fino a 200 eventi con filtri `azione`, `user_id`, `q`)
 - `GET/PUT /maintenance/retention`, `POST /maintenance/retention/run` (admin, configurazione ed esecuzione pulizia)
 - `GET/PUT /maintenance/telegram`, `POST /maintenance/telegram/test` (admin, configurazione bot Telegram audit)
+- `GET/PUT /maintenance/map` (admin, freccia di direzione, velocità e briciole degli utenti in servizio)
 - `GET /geocode/search`, `GET /geocode/reverse` (ricerca e reverse geocoding indirizzi via Nominatim)
 - `POST /cron/retention` (opzionale con header `X-Cron-Token` configurato)
 
@@ -64,7 +66,7 @@ L'API recupera il bearer token anche da `HTTP_AUTHORIZATION` e `REDIRECT_HTTP_AU
 
 Questa è una base applicativa funzionante da collaudare e completare nel contesto reale. Prima di trattare dati operativi o personali:
 - eseguire test di sicurezza, autorizzazioni e concorrenza;
-- l'interfaccia admin consente gestione utenti (creazione, modifica, disabilitazione/riattivazione, eliminazione), reset password, assegnazione pin agli ospiti, consultazione del registro audit con filtri e gestione della retention automatica; configurare i periodi di conservazione approvati prima dell'uso reale;
+- l'interfaccia admin consente gestione utenti (creazione, modifica, disabilitazione/riattivazione, eliminazione), reset password, assegnazione pin agli ospiti, consultazione del registro audit con filtri, gestione della retention automatica e configurazione della mappa (direzione, velocità e briciole, predefinite a 100 posizioni in movimento per utente); configurare i periodi di conservazione approvati prima dell'uso reale;
 - definire e implementare autenticazione a due fattori e durata sessioni prima dell'uso reale;
 - definire informativa, base giuridica, tempi di conservazione, procedure di cancellazione e ruoli;
 - verificare con il consulente del lavoro/legale gli adempimenti dell'art. 4 L. 300/1970 e GDPR;

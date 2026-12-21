@@ -8,8 +8,16 @@
 .location-dot{width:12px;height:12px;border-radius:50%;background:#16a34a;border:2px solid #fff;box-shadow:0 0 0 1px #64748b;display:inline-block}
 .location-dot.stale,.location-dot.unknown{background:#94a3b8}.user-glyph{font-size:20px;text-align:center;line-height:1}.user-empty{font-size:13px;color:#64748b;padding:8px 0}
 .operator-marker,.pin-marker{background:transparent;border:0}
-.operator-marker-inner{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#16a34a;border:2px solid #fff;box-shadow:0 1px 5px #0f172a88;font-size:19px}
+.operator-marker-wrap{position:relative;width:58px;height:58px;pointer-events:none}
+.operator-marker-inner{position:absolute;left:50%;top:50%;width:34px;height:34px;transform:translate(-50%,-50%);border-radius:50%;display:grid;place-items:center;background:#16a34a;border:2px solid #fff;box-shadow:0 1px 5px #0f172a88;font-size:19px;overflow:hidden}
 .operator-marker-inner.stale{background:#94a3b8}
+.operator-glyph{line-height:1;filter:drop-shadow(0 1px 1px #0006)}
+.operator-direction-arrow{position:absolute;left:50%;top:50%;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:13px solid #14532d;filter:drop-shadow(0 0 2px #fff) drop-shadow(0 1px 2px #0f172a99);transform-origin:center;z-index:2}
+.operator-marker-wrap.stale .operator-direction-arrow{display:none}
+.operator-stop-overlay{position:absolute;inset:3px;display:grid;place-items:center;background:rgba(185,28,28,.58);color:#fff;font-size:7px;font-weight:900;letter-spacing:.04em;clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%);text-shadow:0 1px 2px #0009;mix-blend-mode:multiply}
+.operator-stop-overlay span{transform:rotate(-8deg)}
+.operator-speed-label{position:absolute;left:50%;top:calc(50% + 19px);transform:translateX(-50%);white-space:nowrap;background:rgba(15,23,42,.82);color:#fff;border:1px solid rgba(255,255,255,.85);border-radius:999px;padding:1px 5px;font-size:9px;font-weight:750;line-height:1.25;box-shadow:0 1px 3px #0f172a66}
+.operator-marker-wrap.stale .operator-speed-label{background:rgba(71,85,105,.82)}
 .pin-marker-inner{width:36px;height:40px;display:grid;place-items:center;background:var(--pin-color);color:#fff;border:2px solid #fff;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);box-shadow:0 2px 6px #0005;font-size:18px}
 .pin-marker-inner span{transform:rotate(45deg);filter:drop-shadow(0 1px 1px #0008)}
 .pin-marker-inner.pin-denied{color:#cbd5e1;border-color:#e2e8f0;box-shadow:0 1px 4px #0f172a18}

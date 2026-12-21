@@ -31,3 +31,4 @@
 - `mobile/native-entry.js`
 - `mobile/scripts/build-web.mjs`
 - `mobile/ANDROID-SETUP.md`
+- `database/upgrade-v1.8.sql` — migrazione velocità/direzione GPS per freccia, velocità e briciole.

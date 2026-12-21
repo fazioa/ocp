@@ -18,7 +18,7 @@
   <div class="splash-card">
     <img src="./assets/logo.png" alt="Logo OCP" class="splash-logo" width="112" height="112">
     <strong class="splash-title">OCP</strong>
-    <span id="splashVersionText" class="splash-meta">Versione 1.7</span>
+    <span id="splashVersionText" class="splash-meta">Versione 1.8</span>
   </div>
 </div>
 <header class="topbar">
@@ -101,7 +101,7 @@
   <div class="info-card">
     <img src="./assets/logo.png" alt="Logo OCP" width="96" height="96">
     <h3>OCP – Mappa ed Obbiettivi</h3>
-    <p><b>Versione:</b> <span id="infoVersion">1.7</span></p>
+    <p><b>Versione:</b> <span id="infoVersion">1.8</span></p>
     <p><b>Autore:</b> <span id="infoAuthor">xorse.it</span></p>
     <p class="hint">PWA per servizi operativi sul campo con backend PHP e mappa Leaflet.</p>
   </div>
@@ -113,6 +113,7 @@
     <button type="button" class="admin-tab" data-admin-tab="audit" role="tab" aria-selected="false">Registro audit</button>
     <button type="button" class="admin-tab" data-admin-tab="retention" role="tab" aria-selected="false">Retention</button>
     <button type="button" class="admin-tab" data-admin-tab="telegram" role="tab" aria-selected="false">Bot Telegram</button>
+    <button type="button" class="admin-tab" data-admin-tab="map" role="tab" aria-selected="false">Mappa</button>
   </div>
   <section id="adminTabUsers" class="admin-tab-panel">
     <details id="newUserDetails" class="new-user-details">
@@ -182,6 +183,24 @@
         <button type="button" id="telegramTestBtn" class="secondary">Invia messaggio di test</button>
       </div>
       <p id="telegramMessage" class="error" role="status"></p>
+    </form>
+  </section>
+  <section id="adminTabMap" class="admin-tab-panel hidden">
+    <p id="mapSettingsSchemaWarning" class="error hidden"></p>
+    <p class="hint">Configura freccia di direzione, velocità e traccia a briciole degli utenti in servizio. Le briciole sono mostrate solo per i tratti in movimento, fino al numero massimo per utente.</p>
+    <form id="mapSettingsForm" class="retention-form">
+      <label class="checkbox-row"><input id="mapShowDirection" type="checkbox"><span>Mostra la freccia di direzione sulla circonferenza dell'icona</span></label>
+      <label class="checkbox-row"><input id="mapShowSpeed" type="checkbox"><span>Mostra la velocità sotto l'icona</span></label>
+      <label class="checkbox-row"><input id="mapBreadcrumbsEnabled" type="checkbox"><span>Mostra le briciole delle ultime posizioni in movimento</span></label>
+      <div class="retention-grid">
+        <label>Briciole massime per utente<input id="mapBreadcrumbsCount" type="number" min="1" max="500" required><small>Valore predefinito: 100</small></label>
+        <label>Distanza minima tra briciole (metri)<input id="mapBreadcrumbsMinDistance" type="number" min="0" max="1000" required><small>0 = mostra tutti i punti in movimento</small></label>
+        <label>Dimensione briciole<input id="mapBreadcrumbsSize" type="number" min="2" max="12" required><small>Raggio in pixel, da 2 a 12</small></label>
+        <label>Opacità briciole<input id="mapBreadcrumbsOpacity" type="number" min="0.1" max="1" step="0.05" required><small>Da 0,1 (quasi trasparenti) a 1</small></label>
+        <label>Soglia “fermo” (km/h)<input id="mapStoppedThreshold" type="number" min="0" max="30" step="0.5" required><small>Sotto questa velocità compare lo stop sfumato</small></label>
+      </div>
+      <div class="actions"><button type="submit">Salva impostazioni mappa</button></div>
+      <p id="mapSettingsMessage" class="error" role="status"></p>
     </form>
   </section>
 </dialog>

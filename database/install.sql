@@ -114,6 +114,8 @@ CREATE TABLE positions (
  lat DECIMAL(9,6) NOT NULL,
  lng DECIMAL(9,6) NOT NULL,
  precisione FLOAT NULL,
+ velocita_ms FLOAT NULL,
+ direzione_gradi FLOAT NULL,
  aggiornato_il DATETIME NOT NULL,
  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -123,8 +125,10 @@ CREATE TABLE position_log (
  user_id INT NOT NULL,
  lat DECIMAL(9,6) NOT NULL,
  lng DECIMAL(9,6) NOT NULL,
+ velocita_ms FLOAT NULL,
+ direzione_gradi FLOAT NULL,
  data DATETIME NOT NULL,
- INDEX(user_id,data),
+ INDEX(user_id,data,id),
  INDEX(data),
  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -1,17 +1,25 @@
 <?php
 declare(strict_types=1);
+ini_set('display_errors','0');
+ini_set('log_errors','1');
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
 
 function out(int $status, array $data): never { http_response_code($status); echo json_encode($data, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES); exit; }
-function body(): array { $v=json_decode(file_get_contents('php://input'),true); return is_array($v)?$v:[]; }
+function body(): array {
+  $raw=file_get_contents('php://input');
+  if($raw===false||trim($raw)==='')return [];
+  $v=json_decode($raw,true);
+  if(!is_array($v))out(422,['error'=>'Corpo della richiesta JSON non valido']);
+  return $v;
+}
 function need(bool $ok,string $msg='Dati non validi'): void { if(!$ok) out(422,['error'=>$msg]); }
 function role(array $u,array $roles): void { if(!in_array($u['ruolo'],$roles,true)) out(403,['error'=>'Operazione non autorizzata']); }
 function allowedIcons(): array { return ['user','person','group','eye','car','taxi','van','truck','bus','motorcycle','bicycle','walk','run','train','boat','plane','camera','shield','star','flag','pin','home','building','shop','factory','school','hospital','roadwork','parking','warning','info','search','key','tools','fuel','cart','dog','heart','check','target']; }
-function iconInput(mixed $value,string $fallback='pin'): string { $value=(string)$value;need(in_array($value,allowedIcons(),true),'Icona non valida');return $value?:$fallback; }
-function pinColor(mixed $value,string $fallback='#dc2626'): string { $value=(string)($value??$fallback);need((bool)preg_match('/^#[0-9a-fA-F]{6}$/',$value),'Colore non valido');return strtolower($value); }
+function iconInput(mixed $value,string $fallback='pin'): string { $value=trim((string)($value??''));if($value==='')$value=$fallback;need(in_array($value,allowedIcons(),true),'Icona non valida');return $value; }
+function pinColor(mixed $value,string $fallback='#dc2626'): string { $value=trim((string)($value??''));if($value==='')$value=$fallback;need((bool)preg_match('/^#[0-9a-fA-F]{6}$/',$value),'Colore non valido');return strtolower($value); }
 function authorizationHeader(): string {
   foreach(['HTTP_AUTHORIZATION','REDIRECT_HTTP_AUTHORIZATION'] as $key)if(!empty($_SERVER[$key]))return (string)$_SERVER[$key];
   if(function_exists('getallheaders'))foreach(getallheaders() as $name=>$value)if(strcasecmp((string)$name,'Authorization')===0)return (string)$value;
@@ -30,7 +38,13 @@ function user(PDO $db): array {
   if(!$u) out(401,['error'=>'Token non valido o scaduto']); return $u;
 }
 function jsonInput(string $key,int $max=5000): string { $b=body(); $v=trim((string)($b[$key]??'')); need($v!=='' && mb_strlen($v)<=$max,"Campo $key mancante o troppo lungo"); return $v; }
-function coords(array $b): array { $lat=filter_var($b['lat']??null,FILTER_VALIDATE_FLOAT);$lng=filter_var($b['lng']??null,FILTER_VALIDATE_FLOAT);need($lat!==false&&$lng!==false&&$lat>=-90&&$lat<=90&&$lng>=-180&&$lng<=180,'Coordinate non valide');return [$lat,$lng]; }
+function coords(array $b): array {
+  $normalize=static fn(mixed $v): mixed => is_string($v)?str_replace(',','.',trim($v)):$v;
+  $lat=filter_var($normalize($b['lat']??null),FILTER_VALIDATE_FLOAT);
+  $lng=filter_var($normalize($b['lng']??null),FILTER_VALIDATE_FLOAT);
+  need($lat!==false&&$lng!==false&&$lat>=-90&&$lat<=90&&$lng>=-180&&$lng<=180,'Coordinate non valide');
+  return [round((float)$lat,6),round((float)$lng,6)];
+}
 function pinManage(array $u): void { role($u,['admin','ufficio']); }
 function canViewPin(PDO $db,array $u,int $pinId): bool {
   if($u['ruolo']!=='ospite')return true;
@@ -102,6 +116,7 @@ function telegramAvailableEvents(): array {
     'retention_eseguita'=>'Pulizia retention manuale',
     'retention_automatica'=>'Pulizia retention automatica',
     'retention_cron'=>'Pulizia retention cron',
+    'mappa_configurata'=>'Impostazioni mappa configurate',
   ];
 }
 function telegramSettings(PDO $db): array {
@@ -187,8 +202,14 @@ function audit(PDO $db,array $config,?int $uid,string $action,?string $type=null
   $key=(string)($config['app']['audit_hash_key']??'');
   $ip=$_SERVER['REMOTE_ADDR']??'';
   $ipHash=$key!==''&&$ip!==''?hash_hmac('sha256',$ip,$key):null;
-  $q=$db->prepare('INSERT INTO audit_logs(user_id,azione,tipo_oggetto,oggetto_id,dettagli,ip_hash) VALUES(?,?,?,?,?,?)');
-  $q->execute([$uid,$action,$type,$id,$details?json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES):null,$ipHash]);
+  try{
+    $q=$db->prepare('INSERT INTO audit_logs(user_id,azione,tipo_oggetto,oggetto_id,dettagli,ip_hash) VALUES(?,?,?,?,?,?)');
+    $q->execute([$uid,$action,$type,$id,$details?json_encode($details,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES):null,$ipHash]);
+  }catch(Throwable $e){
+    // Non far fallire l'operazione principale (es. salvataggio pin) se lo
+    // schema audit non e' allineato: l'errore resta nei log del server.
+    error_log('[ocp-audit] '.$action.': '.$e->getMessage());
+  }
   sendTelegramAudit($db,$config,$uid,$action,$type,$id,$details);
 }
 function appSettingsExists(PDO $db): bool {
@@ -209,6 +230,72 @@ function saveAppSetting(PDO $db,string $key,?string $value): void {
   $q=$db->prepare('INSERT INTO app_settings(chiave,valore) VALUES(?,?) ON DUPLICATE KEY UPDATE valore=VALUES(valore)');
   $q->execute([$key,$value]);
 }
+
+function tableColumnExists(PDO $db,string $table,string $column): bool {
+  static $cache=[];
+  $key=$table.'.'.$column;
+  if(array_key_exists($key,$cache))return $cache[$key];
+  try{
+    $q=$db->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?');
+    $q->execute([$table,$column]);
+    return $cache[$key]=(int)$q->fetchColumn()>0;
+  }catch(Throwable){return $cache[$key]=false;}
+}
+function mapSettings(PDO $db): array {
+  $saved=readAppSettings($db);
+  $boolVal=static fn(string $key,bool $default): bool => array_key_exists($key,$saved)?$saved[$key]==='1':$default;
+  $intVal=static fn(string $key,int $default,int $min,int $max): int => max($min,min($max,(int)($saved[$key]??$default)));
+  $floatVal=static fn(string $key,float $default,float $min,float $max): float => max($min,min($max,(float)($saved[$key]??$default)));
+  return [
+    'schema_ready'=>appSettingsExists($db),
+    'breadcrumbs_enabled'=>$boolVal('map_breadcrumbs_enabled',true),
+    'breadcrumbs_count'=>$intVal('map_breadcrumbs_count',100,1,500),
+    'breadcrumbs_min_distance_m'=>$intVal('map_breadcrumbs_min_distance_m',10,0,1000),
+    'breadcrumbs_size'=>$intVal('map_breadcrumbs_size',4,2,12),
+    'breadcrumbs_opacity'=>$floatVal('map_breadcrumbs_opacity',0.65,0.1,1.0),
+    'show_direction'=>$boolVal('map_show_direction',true),
+    'show_speed'=>$boolVal('map_show_speed',true),
+    'stopped_threshold_kmh'=>$floatVal('map_stopped_threshold_kmh',2.0,0.0,30.0),
+  ];
+}
+function geoDistanceMeters(float $lat1,float $lng1,float $lat2,float $lng2): float {
+  $earth=6371000.0;
+  $dLat=deg2rad($lat2-$lat1);$dLng=deg2rad($lng2-$lng1);
+  $a=sin($dLat/2)**2+cos(deg2rad($lat1))*cos(deg2rad($lat2))*sin($dLng/2)**2;
+  return 2*$earth*asin(min(1.0,sqrt($a)));
+}
+function geoBearingDegrees(float $lat1,float $lng1,float $lat2,float $lng2): float {
+  $phi1=deg2rad($lat1);$phi2=deg2rad($lat2);$dLng=deg2rad($lng2-$lng1);
+  $y=sin($dLng)*cos($phi2);
+  $x=cos($phi1)*sin($phi2)-sin($phi1)*cos($phi2)*cos($dLng);
+  return fmod(rad2deg(atan2($y,$x))+360.0,360.0);
+}
+function movementFromPoints(array $newer,?array $older,float $stoppedThresholdKmh): array {
+  $speedKmh=isset($newer['velocita_ms'])&&$newer['velocita_ms']!==null?max(0.0,(float)$newer['velocita_ms'])*3.6:null;
+  $heading=isset($newer['direzione_gradi'])&&$newer['direzione_gradi']!==null?fmod((float)$newer['direzione_gradi']+360.0,360.0):null;
+  $distance=null;$elapsed=null;
+  if($older){
+    $distance=geoDistanceMeters((float)$older['lat'],(float)$older['lng'],(float)$newer['lat'],(float)$newer['lng']);
+    $elapsed=strtotime((string)$newer['data'])-strtotime((string)$older['data']);
+    if($elapsed>0&&$elapsed<=300){
+      $computedKmh=($distance/$elapsed)*3.6;
+      // Il GPS puo' dare velocita' istantanee rumorose da fermo: se lo
+      // spostamento reale e' sotto soglia, prevale il calcolo sulle posizioni.
+      if($speedKmh===null||$computedKmh<$stoppedThresholdKmh)$speedKmh=$computedKmh;
+      if($distance>=3)$heading=geoBearingDegrees((float)$older['lat'],(float)$older['lng'],(float)$newer['lat'],(float)$newer['lng']);
+    }
+  }
+  if($speedKmh===null)$speedKmh=0.0;
+  $moving=$speedKmh>0&&$speedKmh>=$stoppedThresholdKmh;
+  return [
+    'velocita_kmh'=>round($speedKmh,1),
+    'direzione_gradi'=>$heading!==null?round($heading,1):null,
+    'in_movimento'=>$moving,
+    'distanza_m'=>$distance!==null?round($distance,1):null,
+    'intervallo_s'=>$elapsed,
+  ];
+}
+
 function retentionSettings(PDO $db,array $config): array {
   $cfg=$config['retention']??[];
   $saved=readAppSettings($db);
@@ -367,9 +454,20 @@ try {
     $q=$pdo->prepare($sql);$q->execute($params);out(200,['items'=>$q->fetchAll()]);
   }
   if($path==='/pins'&&$method==='POST'){
-    if($u['ruolo']==='operatore'&&!$config['app']['allow_operator_pin_create'])out(403,['error'=>'Creazione pin non consentita']);
+    if($u['ruolo']==='operatore'&&empty($config['app']['allow_operator_pin_create']))out(403,['error'=>'Creazione pin non consentita']);
     role($u,['admin','ufficio','operatore']);$b=body();$title=trim((string)($b['titolo']??''));need($title!==''&&mb_strlen($title)<=120,'Titolo non valido');[$lat,$lng]=coords($b);
-    $icon=iconInput($b['icona']??'pin');$color=pinColor($b['colore']??'#dc2626');$q=$pdo->prepare("INSERT INTO pins(titolo,descrizione,lat,lng,stato,icona,colore,creato_da) VALUES(?,?,?,?,?,?,?,?)");$q->execute([$title,(string)($b['descrizione']??''),$lat,$lng,in_array($b['stato']??'attivo',['attivo','chiuso'],true)?$b['stato']:'attivo',$icon,$color,$u['id']]);$id=(int)$pdo->lastInsertId();audit($pdo,$config,(int)$u['id'],'pin_creato','pin',$id,['icona'=>$icon,'colore'=>$color]);out(201,['id'=>$id]);
+    $description=mb_substr((string)($b['descrizione']??''),0,10000);
+    $state=in_array($b['stato']??null,['attivo','chiuso'],true)?$b['stato']:'attivo';
+    $icon=iconInput($b['icona']??'pin');$color=pinColor($b['colore']??'#dc2626');
+    $hasIcon=tableColumnExists($pdo,'pins','icona');$hasColor=tableColumnExists($pdo,'pins','colore');
+    $columns=['titolo','descrizione','lat','lng','stato'];$values=[$title,$description,$lat,$lng,$state];
+    if($hasIcon){$columns[]='icona';$values[]=$icon;}
+    if($hasColor){$columns[]='colore';$values[]=$color;}
+    $columns[]='creato_da';$values[]=$u['id'];
+    $sql='INSERT INTO pins('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')';
+    $q=$pdo->prepare($sql);$q->execute($values);$id=(int)$pdo->lastInsertId();
+    audit($pdo,$config,(int)$u['id'],'pin_creato','pin',$id,['icona'=>$icon,'colore'=>$color]);
+    out(201,['id'=>$id]);
   }
   if(preg_match('#^/pins/(\d+)$#',$path,$m)){
     $id=(int)$m[1];
@@ -379,7 +477,21 @@ try {
       $q=$pdo->prepare('SELECT c.id,c.testo,c.data,COALESCE(u.nome,\'Utente eliminato\') autore FROM pin_comments c LEFT JOIN users u ON u.id=c.user_id WHERE c.pin_id=? ORDER BY c.data');$q->execute([$id]);$comments=$q->fetchAll();
       $q=$pdo->prepare('SELECT id,didascalia,data,scattata_il FROM pin_photos WHERE pin_id=? ORDER BY data');$q->execute([$id]);out(200,['pin'=>$p,'comments'=>$comments,'photos'=>$q->fetchAll()]);
     }
-    if($method==='PUT'){pinManage($u);$b=body();$title=trim((string)($b['titolo']??''));need($title!==''&&mb_strlen($title)<=120,'Titolo non valido');$state=in_array($b['stato']??'attivo',['attivo','chiuso'],true)?$b['stato']:'attivo';$icon=iconInput($b['icona']??'pin');$color=pinColor($b['colore']??'#dc2626');$q=$pdo->prepare('UPDATE pins SET titolo=?,descrizione=?,stato=?,icona=?,colore=? WHERE id=?');$q->execute([$title,(string)($b['descrizione']??''),$state,$icon,$color,$id]);audit($pdo,$config,(int)$u['id'],'pin_modificato','pin',$id,['stato'=>$state,'icona'=>$icon,'colore'=>$color]);out(200,['ok'=>true]);}
+    if($method==='PUT'){
+      pinManage($u);$b=body();$title=trim((string)($b['titolo']??''));need($title!==''&&mb_strlen($title)<=120,'Titolo non valido');
+      [$lat,$lng]=coords($b);
+      $description=mb_substr((string)($b['descrizione']??''),0,10000);
+      $state=in_array($b['stato']??null,['attivo','chiuso'],true)?$b['stato']:'attivo';
+      $icon=iconInput($b['icona']??'pin');$color=pinColor($b['colore']??'#dc2626');
+      $exists=$pdo->prepare('SELECT 1 FROM pins WHERE id=?');$exists->execute([$id]);if(!$exists->fetchColumn())out(404,['error'=>'Pin non trovato']);
+      $sets=['titolo=?','descrizione=?','lat=?','lng=?','stato=?'];$values=[$title,$description,$lat,$lng,$state];
+      if(tableColumnExists($pdo,'pins','icona')){$sets[]='icona=?';$values[]=$icon;}
+      if(tableColumnExists($pdo,'pins','colore')){$sets[]='colore=?';$values[]=$color;}
+      $values[]=$id;
+      $q=$pdo->prepare('UPDATE pins SET '.implode(',',$sets).' WHERE id=?');$q->execute($values);
+      audit($pdo,$config,(int)$u['id'],'pin_modificato','pin',$id,['stato'=>$state,'icona'=>$icon,'colore'=>$color,'lat'=>$lat,'lng'=>$lng]);
+      out(200,['ok'=>true]);
+    }
   }
   if(preg_match('#^/pins/(\d+)/move$#',$path,$m)&&$method==='PUT'){
     pinManage($u);$id=(int)$m[1];[$lat,$lng]=coords(body());$pdo->beginTransaction();$q=$pdo->prepare('SELECT lat,lng FROM pins WHERE id=? FOR UPDATE');$q->execute([$id]);$old=$q->fetch();if(!$old){$pdo->rollBack();out(404,['error'=>'Pin non trovato']);}
@@ -419,12 +531,61 @@ try {
   if($path==='/position'&&$method==='POST'){
     role($u,['admin','ufficio','operatore']);
     need(activeShift($pdo,(int)$u['id']),'Inizia il servizio prima di inviare la posizione');$b=body();[$lat,$lng]=coords($b);$acc=isset($b['precisione'])?max(0,(float)$b['precisione']):null;
-    $q=$pdo->prepare('INSERT INTO positions(user_id,lat,lng,precisione,aggiornato_il) VALUES(?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE lat=VALUES(lat),lng=VALUES(lng),precisione=VALUES(precisione),aggiornato_il=NOW()');$q->execute([$u['id'],$lat,$lng,$acc]);
-    $q=$pdo->prepare('INSERT INTO position_log(user_id,lat,lng,data) VALUES(?,?,?,NOW())');$q->execute([$u['id'],$lat,$lng]);out(200,['ok'=>true]);
+    $speedMs=isset($b['velocita_ms'])&&is_numeric($b['velocita_ms'])?max(0.0,min(100.0,(float)$b['velocita_ms'])):null;
+    $heading=isset($b['direzione_gradi'])&&is_numeric($b['direzione_gradi'])?fmod((float)$b['direzione_gradi']+360.0,360.0):null;
+    if(tableColumnExists($pdo,'positions','velocita_ms')&&tableColumnExists($pdo,'positions','direzione_gradi')){
+      $q=$pdo->prepare('INSERT INTO positions(user_id,lat,lng,precisione,velocita_ms,direzione_gradi,aggiornato_il) VALUES(?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE lat=VALUES(lat),lng=VALUES(lng),precisione=VALUES(precisione),velocita_ms=VALUES(velocita_ms),direzione_gradi=VALUES(direzione_gradi),aggiornato_il=NOW()');$q->execute([$u['id'],$lat,$lng,$acc,$speedMs,$heading]);
+    }else{
+      $q=$pdo->prepare('INSERT INTO positions(user_id,lat,lng,precisione,aggiornato_il) VALUES(?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE lat=VALUES(lat),lng=VALUES(lng),precisione=VALUES(precisione),aggiornato_il=NOW()');$q->execute([$u['id'],$lat,$lng,$acc]);
+    }
+    if(tableColumnExists($pdo,'position_log','velocita_ms')&&tableColumnExists($pdo,'position_log','direzione_gradi')){
+      $q=$pdo->prepare('INSERT INTO position_log(user_id,lat,lng,velocita_ms,direzione_gradi,data) VALUES(?,?,?,?,?,NOW())');$q->execute([$u['id'],$lat,$lng,$speedMs,$heading]);
+    }else{
+      $q=$pdo->prepare('INSERT INTO position_log(user_id,lat,lng,data) VALUES(?,?,?,NOW())');$q->execute([$u['id'],$lat,$lng]);
+    }
+    out(200,['ok'=>true]);
   }
   if($path==='/positions'&&$method==='GET'){
     role($u,['admin','ufficio','operatore']);
-    $q=$pdo->query("SELECT u.id user_id,u.nome,u.icona,p.lat,p.lng,p.precisione,p.aggiornato_il FROM users u LEFT JOIN positions p ON p.user_id=u.id WHERE u.attivo=1 AND EXISTS (SELECT 1 FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) ORDER BY u.nome");out(200,['items'=>$q->fetchAll()]);
+    $settings=mapSettings($pdo);
+    $hasMovementColumns=tableColumnExists($pdo,'positions','velocita_ms')&&tableColumnExists($pdo,'positions','direzione_gradi');
+    $movementSelect=$hasMovementColumns?',p.velocita_ms,p.direzione_gradi':',NULL velocita_ms,NULL direzione_gradi';
+    $q=$pdo->query("SELECT u.id user_id,u.nome,u.icona,p.lat,p.lng,p.precisione,p.aggiornato_il$movementSelect,(SELECT MAX(s.inizio) FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) turno_inizio FROM users u LEFT JOIN positions p ON p.user_id=u.id WHERE u.attivo=1 AND EXISTS (SELECT 1 FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) ORDER BY u.nome");
+    $items=$q->fetchAll();
+    $logHasMovementColumns=tableColumnExists($pdo,'position_log','velocita_ms')&&tableColumnExists($pdo,'position_log','direzione_gradi');
+    $logMovementSelect=$logHasMovementColumns?',velocita_ms,direzione_gradi':',NULL velocita_ms,NULL direzione_gradi';
+    // Si leggono piu' punti del numero di briciole richiesto per poter
+    // scartare fermate e punti troppo ravvicinati restando entro il limite.
+    $fetchLimit=max(200,min(2500,$settings['breadcrumbs_count']*5));
+    $logQuery=$pdo->prepare("SELECT id,lat,lng,data$logMovementSelect FROM position_log WHERE user_id=? AND data>=? ORDER BY data DESC,id DESC LIMIT $fetchLimit");
+    foreach($items as &$item){
+      $item['velocita_kmh']=null;$item['direzione_gradi']=null;$item['in_movimento']=false;$item['briciole']=[];
+      if($item['lat']===null||$item['lng']===null||!$item['aggiornato_il'])continue;
+      $shiftStart=$item['turno_inizio']?:date('Y-m-d H:i:s',strtotime((string)$item['aggiornato_il'])-3600);
+      $logQuery->execute([$item['user_id'],$shiftStart]);
+      $points=$logQuery->fetchAll(); // dal piu' recente al piu' vecchio
+      if(!$points){
+        $points=[['lat'=>$item['lat'],'lng'=>$item['lng'],'data'=>$item['aggiornato_il'],'velocita_ms'=>$item['velocita_ms']??null,'direzione_gradi'=>$item['direzione_gradi']??null]];
+      }
+      $currentMovement=movementFromPoints($points[0],$points[1]??null,$settings['stopped_threshold_kmh']);
+      $item['velocita_kmh']=$currentMovement['velocita_kmh'];
+      $item['direzione_gradi']=$currentMovement['direzione_gradi'];
+      $item['in_movimento']=$currentMovement['in_movimento'];
+      if($settings['breadcrumbs_enabled']){
+        $crumbs=[];$lastKept=null;
+        for($i=0;$i<count($points)-1&&count($crumbs)<$settings['breadcrumbs_count'];$i++){
+          $movement=movementFromPoints($points[$i],$points[$i+1],$settings['stopped_threshold_kmh']);
+          if(!$movement['in_movimento'])continue;
+          $point=['lat'=>(float)$points[$i]['lat'],'lng'=>(float)$points[$i]['lng'],'data'=>$points[$i]['data'],'velocita_kmh'=>$movement['velocita_kmh'],'direzione_gradi'=>$movement['direzione_gradi']];
+          if($lastKept!==null&&geoDistanceMeters($point['lat'],$point['lng'],$lastKept['lat'],$lastKept['lng'])<$settings['breadcrumbs_min_distance_m'])continue;
+          $crumbs[]=$point;$lastKept=$point;
+        }
+        $item['briciole']=array_reverse($crumbs); // ordine cronologico per il client
+      }
+      unset($item['velocita_ms']);
+    }
+    unset($item);
+    out(200,['items'=>$items,'map_settings'=>$settings]);
   }
   if($path==='/users'&&$method==='GET'){role($u,['admin']);$q=$pdo->query('SELECT id,nome,email,ruolo,icona,attivo,creato_il FROM users ORDER BY nome');out(200,['items'=>$q->fetchAll()]);}
   if($path==='/users/audit'&&$method==='GET'){
@@ -525,6 +686,38 @@ try {
     audit($pdo,$config,(int)$u['id'],'utente_eliminato','user',$id,['nome'=>$target['nome'],'email'=>$target['email'],'ruolo'=>$target['ruolo']]);
     out(200,['ok'=>true]);
   }
+  if($path==='/maintenance/map'&&$method==='GET'){
+    role($u,['admin']);
+    out(200,['settings'=>mapSettings($pdo)]);
+  }
+  if($path==='/maintenance/map'&&$method==='PUT'){
+    role($u,['admin']);
+    if(!appSettingsExists($pdo))out(409,['error'=>'Tabella app_settings mancante: esegui prima database/upgrade-v1.5.sql']);
+    $b=body();
+    $count=(int)($b['breadcrumbs_count']??100);
+    $minDistance=(int)($b['breadcrumbs_min_distance_m']??10);
+    $size=(int)($b['breadcrumbs_size']??4);
+    $opacity=(float)($b['breadcrumbs_opacity']??0.65);
+    $threshold=(float)($b['stopped_threshold_kmh']??2);
+    need($count>=1&&$count<=500,'Numero briciole non valido (1-500)');
+    need($minDistance>=0&&$minDistance<=1000,'Distanza minima briciole non valida (0-1000 m)');
+    need($size>=2&&$size<=12,'Dimensione briciole non valida (2-12)');
+    need($opacity>=0.1&&$opacity<=1,'Opacita briciole non valida (0,1-1)');
+    need($threshold>=0&&$threshold<=30,'Soglia fermo non valida (0-30 km/h)');
+    $values=[
+      'map_breadcrumbs_enabled'=>!empty($b['breadcrumbs_enabled'])?'1':'0',
+      'map_breadcrumbs_count'=>(string)$count,
+      'map_breadcrumbs_min_distance_m'=>(string)$minDistance,
+      'map_breadcrumbs_size'=>(string)$size,
+      'map_breadcrumbs_opacity'=>(string)$opacity,
+      'map_show_direction'=>!empty($b['show_direction'])?'1':'0',
+      'map_show_speed'=>!empty($b['show_speed'])?'1':'0',
+      'map_stopped_threshold_kmh'=>(string)$threshold,
+    ];
+    foreach($values as $key=>$value)saveAppSetting($pdo,$key,$value);
+    audit($pdo,$config,(int)$u['id'],'mappa_configurata','map',null,mapSettings($pdo));
+    out(200,['ok'=>true,'settings'=>mapSettings($pdo)]);
+  }
   if($path==='/maintenance/retention'&&$method==='GET'){
     role($u,['admin']);
     out(200,['settings'=>retentionSettings($pdo,$config),'stats'=>retentionStats($pdo)]);
@@ -610,7 +803,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -627,7 +820,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
@@ -647,6 +840,6 @@ try {
   }
   out(404,['error'=>'Endpoint non trovato']);
 } catch(Throwable $e) {
-  error_log('[ocp-api] '.$e->getMessage());
+  error_log('[ocp-api] '.($_SERVER['REQUEST_METHOD']??'').' '.($_SERVER['REQUEST_URI']??'').' '.$e->getMessage());
   out(500,['error'=>'Errore interno del server']);
 }
