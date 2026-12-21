@@ -638,7 +638,7 @@ function buildReportPdf(array $current,array $pins,array $comments,array $photos
     $pinPhotos=$photos[(int)$p['id']]??[];
     $add('Foto ('.count($pinPhotos).'):',11,true,6);
     if(!$pinPhotos)$add('  Nessuna foto.');
-    foreach(array_chunk($pinPhotos,2) as $pair)$blocks[]=['photos',$pair];
+    foreach(array_chunk($pinPhotos,2) as $pairIndex=>$pair)$blocks[]=['photos',$pair,$pairIndex===0?12.0:0.0];
   }
   // Impaginazione: ogni pagina e' una lista di elementi con y gia' calcolata.
   $pages=[];$page=[];$y=812.0;
@@ -650,8 +650,9 @@ function buildReportPdf(array $current,array $pins,array $comments,array $photos
       $y-=$height;
       $page[]=['text',$text,$size,$bold,$y];
     }else{
-      if($y-$rowH<36&&$page){$pages[]=$page;$page=[];$y=812.0;}
-      $y-=$rowH;
+      $spaceBefore=(float)($block[2]??0.0);
+      if($y-$rowH-$spaceBefore<36&&$page){$pages[]=$page;$page=[];$y=812.0;$spaceBefore=0.0;}
+      $y-=$rowH+$spaceBefore;
       $page[]=['photos',$block[1],$y+$captionH+10.0]; // y del bordo inferiore riquadro
     }
   }
@@ -1569,7 +1570,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.2 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -1586,7 +1587,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.2 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
