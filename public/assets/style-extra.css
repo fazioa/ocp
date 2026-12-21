@@ -4,7 +4,7 @@
 .people-panel h2{font-size:16px;margin:2px 0 12px}
 .user-list,.admin-user-list{list-style:none;padding:0;margin:0}
 .user-row{display:grid;grid-template-columns:16px 30px minmax(0,1fr);gap:8px;align-items:center;padding:9px 2px;border-bottom:1px solid #e2e8f0}
-.user-row-text{min-width:0}.user-row-name{font-weight:650;overflow-wrap:anywhere}.user-row-time{font-size:11px;color:#64748b;margin-top:2px}
+.user-row-text{min-width:0;display:flex;flex-direction:column}.user-row-name{display:block;font-weight:650;overflow-wrap:anywhere}.user-row-time{display:block;font-size:11px;color:#64748b;margin-top:2px}
 .location-dot{width:12px;height:12px;border-radius:50%;background:#16a34a;border:2px solid #fff;box-shadow:0 0 0 1px #64748b;display:inline-block}
 .location-dot.stale,.location-dot.unknown{background:#94a3b8}.user-glyph{font-size:20px;text-align:center;line-height:1}.user-empty{font-size:13px;color:#64748b;padding:8px 0}
 .operator-marker,.pin-marker{background:transparent;border:0}
