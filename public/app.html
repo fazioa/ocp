@@ -18,7 +18,7 @@
   <div class="splash-card">
     <img src="./assets/logo.png" alt="Logo OCP" class="splash-logo" width="112" height="112">
     <strong class="splash-title">OCP</strong>
-    <span id="splashVersionText" class="splash-meta">Versione 1.8</span>
+    <span id="splashVersionText" class="splash-meta">Versione 1.8.1</span>
   </div>
 </div>
 <header class="topbar">
@@ -101,7 +101,7 @@
   <div class="info-card">
     <img src="./assets/logo.png" alt="Logo OCP" width="96" height="96">
     <h3>OCP – Mappa ed Obbiettivi</h3>
-    <p><b>Versione:</b> <span id="infoVersion">1.8</span></p>
+    <p><b>Versione:</b> <span id="infoVersion">1.8.1</span></p>
     <p><b>Autore:</b> <span id="infoAuthor">xorse.it</span></p>
     <p class="hint">PWA per servizi operativi sul campo con backend PHP e mappa Leaflet.</p>
   </div>
@@ -202,6 +202,8 @@
       <div class="actions"><button type="submit">Salva impostazioni mappa</button></div>
       <p id="mapSettingsMessage" class="error" role="status"></p>
     </form>
+    <div class="actions"><button type="button" id="diagnosticsBtn" class="secondary">Diagnostica schema database</button></div>
+    <pre id="diagnosticsOutput" class="hint" style="white-space:pre-wrap;word-break:break-word"></pre>
   </section>
 </dialog>
 <dialog id="userEditDialog">

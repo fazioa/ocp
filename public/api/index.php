@@ -718,6 +718,28 @@ try {
     audit($pdo,$config,(int)$u['id'],'mappa_configurata','map',null,mapSettings($pdo));
     out(200,['ok'=>true,'settings'=>mapSettings($pdo)]);
   }
+
+  if($path==='/maintenance/diagnostics'&&$method==='GET'){
+    role($u,['admin']);
+    $columns=function(string $table) use($pdo): array {
+      $q=$pdo->prepare('SELECT COLUMN_NAME nome,COLUMN_TYPE tipo,IS_NULLABLE nullable,COLUMN_DEFAULT predefinito,EXTRA extra,COLUMN_KEY chiave FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? ORDER BY ORDINAL_POSITION');
+      $q->execute([$table]);return $q->fetchAll();
+    };
+    $indexes=function(string $table) use($pdo): array {
+      $q=$pdo->prepare('SELECT INDEX_NAME nome,NON_UNIQUE non_unico,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) colonne FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? GROUP BY INDEX_NAME,NON_UNIQUE');
+      $q->execute([$table]);return $q->fetchAll();
+    };
+    out(200,['diagnostics'=>[
+      'php'=>PHP_VERSION,
+      'database'=>$pdo->query('SELECT DATABASE()')->fetchColumn(),
+      'pins_colonne'=>$columns('pins'),
+      'pins_indici'=>$indexes('pins'),
+      'audit_logs_colonne'=>$columns('audit_logs'),
+      'app_settings'=>appSettingsExists($pdo),
+      'positions_movimento'=>tableColumnExists($pdo,'positions','velocita_ms'),
+      'position_log_movimento'=>tableColumnExists($pdo,'position_log','velocita_ms'),
+    ]]);
+  }
   if($path==='/maintenance/retention'&&$method==='GET'){
     role($u,['admin']);
     out(200,['settings'=>retentionSettings($pdo,$config),'stats'=>retentionStats($pdo)]);
@@ -803,7 +825,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -820,7 +842,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
@@ -841,5 +863,10 @@ try {
   out(404,['error'=>'Endpoint non trovato']);
 } catch(Throwable $e) {
   error_log('[ocp-api] '.($_SERVER['REQUEST_METHOD']??'').' '.($_SERVER['REQUEST_URI']??'').' '.$e->getMessage());
-  out(500,['error'=>'Errore interno del server']);
+  $isAdmin=isset($u)&&is_array($u)&&($u['ruolo']??null)==='admin';
+  $detail=$isAdmin?mb_substr($e->getMessage(),0,500):null;
+  if($e instanceof PDOException&&(string)$e->getCode()==='23000'){
+    out(409,array_filter(['error'=>'Operazione non riuscita: vincolo del database violato (possibile duplicato o riferimento non valido)','dettaglio'=>$detail]));
+  }
+  out(500,array_filter(['error'=>'Errore interno del server','dettaglio'=>$detail]));
 }

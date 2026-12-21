@@ -18,7 +18,7 @@ const api = async (path, options={}) => {
   if (!(options.body instanceof FormData) && options.body) headers['Content-Type'] = 'application/json';
   const response = await fetch(`${APP_CONFIG.apiBase}${path}`, {...options, headers});
   const data = await response.json().catch(()=>({error:'Risposta non valida dal server'}));
-  if (!response.ok) throw new Error(data.error || `Errore HTTP ${response.status}`);
+  if (!response.ok) throw new Error((data.error || `Errore HTTP ${response.status}`) + (data.dettaglio ? ` — ${data.dettaglio}` : ''));
   return data;
 };
 const coordValue = value => value === '' || value === null || value === undefined ? '' : Number(value).toFixed(6);
@@ -37,9 +37,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.1';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.1'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -678,7 +678,10 @@ async function savePin(e) {
   e.preventDefault();
   const id=$('pinForm').dataset.id;
   if(id)ignoreNextNotifyPinIds.add(Number(id));
-  const body={titolo:$('pinName').value,descrizione:$('pinDescription').value,lat:Number($('pinLat').value),lng:Number($('pinLng').value),stato:$('pinState').value,icona:$('pinIcon').value,colore:$('pinColor').value};
+  const parseCoord=value=>Number(String(value).trim().replace(',','.'));
+  const lat=parseCoord($('pinLat').value),lng=parseCoord($('pinLng').value);
+  if(!Number.isFinite(lat)||!Number.isFinite(lng)){toast('Coordinate non valide');return;}
+  const body={titolo:$('pinName').value,descrizione:$('pinDescription').value,lat,lng,stato:$('pinState').value,icona:$('pinIcon').value,colore:$('pinColor').value};
   try { const res=await api(id?`/pins/${id}`:'/pins',{method:id?'PUT':'POST',body:JSON.stringify(body)}); if(!id && res?.id)ignoreNextNotifyPinIds.add(Number(res.id)); $('editDialog').close();await refresh();toast('Pin salvato'); }
   catch(err){if(id)ignoreNextNotifyPinIds.delete(Number(id));toast(err.message);}
 }
@@ -814,6 +817,7 @@ $('auditLimit').addEventListener('change',loadAuditLogs);
 $('auditSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadAuditLogs();}});
 $('retentionForm').addEventListener('submit',saveRetention);
 $('mapSettingsForm').addEventListener('submit',saveMapSettings);
+const diagBtn=$('diagnosticsBtn'); if(diagBtn)diagBtn.addEventListener('click',async()=>{const out=$('diagnosticsOutput');out.textContent='Caricamento…';try{const r=await api('/maintenance/diagnostics');out.textContent=JSON.stringify(r.diagnostics,null,2);}catch(err){out.textContent=err.message;}});
 $('runRetentionBtn').addEventListener('click',runRetentionNow);
 $('userRole').addEventListener('change',()=>{$('guestRoleHelp').classList.toggle('hidden',$('userRole').value!=='ospite');});
 $('accessPinSearch').addEventListener('input',renderAccessPins);
