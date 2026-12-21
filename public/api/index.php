@@ -241,6 +241,51 @@ function tableColumnExists(PDO $db,string $table,string $column): bool {
     return $cache[$key]=(int)$q->fetchColumn()>0;
   }catch(Throwable){return $cache[$key]=false;}
 }
+
+function requiredPinColumnValues(PDO $db,array $knownColumns,array $body): array {
+  // Compatibilita' con schemi di produzione piu' avanti del codice (es.
+  // pins.investigation_id NOT NULL senza default, assente in install.sql):
+  // per ogni colonna obbligatoria non gestita si fornisce un valore valido,
+  // preferendo la prima riga della tabella referenziata dalla FK.
+  try{
+    $q=$db->query("SELECT COLUMN_NAME,DATA_TYPE,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pins'");
+    $columns=$q->fetchAll();
+  }catch(Throwable){return [[],[]];}
+  $fk=[];
+  try{
+    $q=$db->query("SELECT COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pins' AND REFERENCED_TABLE_NAME IS NOT NULL");
+    foreach($q->fetchAll() as $r)$fk[$r['COLUMN_NAME']]=$r;
+  }catch(Throwable){}
+  $names=[];$values=[];
+  foreach($columns as $c){
+    $name=(string)$c['COLUMN_NAME'];
+    if(in_array($name,$knownColumns,true))continue;
+    if($c['IS_NULLABLE']==='YES'||$c['COLUMN_DEFAULT']!==null||str_contains((string)$c['EXTRA'],'auto_increment'))continue;
+    if(array_key_exists($name,$body)&&$body[$name]!==null&&$body[$name]!==''){
+      $names[]=$name;$values[]=$body[$name];continue;
+    }
+    $value=null;
+    if(isset($fk[$name])){
+      $refTable=(string)$fk[$name]['REFERENCED_TABLE_NAME'];
+      $refColumn=(string)$fk[$name]['REFERENCED_COLUMN_NAME'];
+      if(preg_match('/^[A-Za-z0-9_]+$/',$refTable)&&preg_match('/^[A-Za-z0-9_]+$/',$refColumn)){
+        try{
+          $value=$db->query("SELECT `$refColumn` FROM `$refTable` ORDER BY `$refColumn` LIMIT 1")->fetchColumn();
+          if($value===false)$value=null;
+        }catch(Throwable){$value=null;}
+      }
+    }
+    if($value===null){
+      $type=strtolower((string)$c['DATA_TYPE']);
+      if(in_array($type,['tinyint','smallint','mediumint','int','bigint','decimal','float','double'],true))$value=1;
+      elseif($type==='enum'&&preg_match("/^enum\\('([^']*)'/",(string)$c['COLUMN_TYPE'],$m))$value=$m[1];
+      elseif(in_array($type,['date','datetime','timestamp'],true))$value=date($type==='date'?'Y-m-d':'Y-m-d H:i:s');
+      else $value='';
+    }
+    $names[]=$name;$values[]=$value;
+  }
+  return [$names,$values];
+}
 function mapSettings(PDO $db): array {
   $saved=readAppSettings($db);
   $boolVal=static fn(string $key,bool $default): bool => array_key_exists($key,$saved)?$saved[$key]==='1':$default;
@@ -464,6 +509,8 @@ try {
     if($hasIcon){$columns[]='icona';$values[]=$icon;}
     if($hasColor){$columns[]='colore';$values[]=$color;}
     $columns[]='creato_da';$values[]=$u['id'];
+    [$extraColumns,$extraValues]=requiredPinColumnValues($pdo,$columns,$b);
+    $columns=array_merge($columns,$extraColumns);$values=array_merge($values,$extraValues);
     $sql='INSERT INTO pins('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')';
     $q=$pdo->prepare($sql);$q->execute($values);$id=(int)$pdo->lastInsertId();
     audit($pdo,$config,(int)$u['id'],'pin_creato','pin',$id,['icona'=>$icon,'colore'=>$color]);
@@ -825,7 +872,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.2 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -842,7 +889,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.2 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);

@@ -2,7 +2,7 @@
 const appRoot = new URL('./', document.baseURI);
 window.APP_CONFIG = {
   appName: 'OCP',
-  appVersion: '1.8.1',
+  appVersion: '1.8.2',
   // Personalizza il nome autore mostrato nella pagina di accesso e nella finestra Info.
   authorName: 'xorse.it',
   apiBase: window.OBSERVAZIONE_API_BASE || new URL('api', appRoot).pathname.replace(/\/$/, ''),
