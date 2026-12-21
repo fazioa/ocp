@@ -1,4 +1,4 @@
-const CACHE='ocp-shell-v11';
+const CACHE='ocp-shell-v12';
 const scopeUrl=new URL('./',self.registration.scope);
 const asset=name=>new URL(name,scopeUrl).href;
 const SHELL=[asset('./'),asset('app.html'),asset('assets/style.css'),asset('assets/style-extra.css'),asset('assets/login.js'),asset('assets/app.js'),asset('assets/config.js'),asset('assets/logo.png'),asset('assets/icon-192.png'),asset('assets/icon-512.png'),asset('manifest.webmanifest')];

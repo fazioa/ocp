@@ -18,7 +18,7 @@
   <div class="splash-card">
     <img src="./assets/logo.png" alt="Logo OCP" class="splash-logo" width="112" height="112">
     <strong class="splash-title">OCP</strong>
-    <span id="splashVersionText" class="splash-meta">Versione 1.8.3</span>
+    <span id="splashVersionText" class="splash-meta">Versione 1.8.4</span>
   </div>
 </div>
 <header class="topbar">
@@ -27,10 +27,15 @@
     <strong>OCP</strong>
   </span>
   <span id="who"></span>
-  <button id="notifBtn" class="secondary notif-btn" type="button" aria-label="Notifiche pin">Notifiche <span id="notifBadge" class="notif-badge hidden">0</span></button>
-  <button id="profileBtn" class="secondary" type="button">La mia icona</button>
-  <button id="infoBtn" class="secondary" type="button">Info</button>
-  <button id="logoutBtn" class="secondary" type="button">Esci</button>
+  <div class="main-menu-wrap">
+    <button id="mainMenuBtn" class="secondary main-menu-btn" type="button" aria-label="Apri menu" aria-haspopup="true" aria-expanded="false"><span class="hamburger" aria-hidden="true"><span></span><span></span><span></span></span><span id="notifBadge" class="notif-badge menu-badge hidden">0</span></button>
+    <nav id="mainMenu" class="main-menu hidden" aria-label="Menu principale">
+      <button id="profileBtn" class="main-menu-item" type="button">Parametri utente</button>
+      <button id="usersBtn" class="main-menu-item hidden" type="button">Gestione utenti</button>
+      <button id="infoBtn" class="main-menu-item" type="button">Info</button>
+      <button id="logoutBtn" class="main-menu-item" type="button">Esci</button>
+    </nav>
+  </div>
 </header>
 <main>
 <section id="appPanel" class="hidden">
@@ -38,7 +43,6 @@
     <button id="shiftBtn">Inizio servizio</button>
     <button id="editModeBtn" class="warning hidden">Modalità modifica</button>
     <button id="newPinBtn" class="secondary hidden">Nuovo pin</button>
-    <button id="usersBtn" class="secondary hidden" type="button">Gestione utenti</button>
     <button id="layerBtn" class="secondary">Satellite</button>
     <form id="mapAddressForm" class="map-address-form" role="search">
       <input id="mapAddressInput" type="search" placeholder="Cerca indirizzo per centrare o impostare pin…" aria-label="Cerca indirizzo geografico">
@@ -81,14 +85,26 @@
   </form>
 </dialog>
 <dialog id="iconDialog">
-  <form method="dialog" class="dialog-head"><h2>Scegli la tua icona</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <form method="dialog" class="dialog-head"><h2>Parametri utente</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <h3>Icona</h3>
   <p>La scelta appare accanto al tuo nome e sulla mappa.</p>
   <div id="iconPicker" class="icon-picker" role="group" aria-label="Icone disponibili"></div>
+  <h3>Colore</h3>
+  <p>Colore del tuo indicatore e delle briciole sulla mappa.</p>
+  <div class="actions compact-actions">
+    <input id="userColor" type="color" value="#2563eb" aria-label="Colore utente" style="width:72px;height:44px;padding:4px">
+    <button type="button" id="saveUserColorBtn" class="secondary">Salva colore</button>
+  </div>
+  <p id="userColorMessage" class="error" role="status"></p>
+  <h3>Notifiche</h3>
+  <label class="checkbox-row"><input id="browserNotifToggle" type="checkbox"><span>Notifiche di sistema del browser</span></label>
+  <div class="actions compact-actions">
+    <button type="button" id="notifBtn" class="secondary notif-btn">Notifiche pin <span id="notifBadgeParams" class="notif-badge hidden">0</span></button>
+  </div>
 </dialog>
 <dialog id="notifDialog">
   <form method="dialog" class="dialog-head"><h2>Notifiche pin</h2><button class="close" aria-label="Chiudi">×</button></form>
   <div class="notif-controls">
-    <label class="checkbox-row"><input id="browserNotifToggle" type="checkbox"><span>Notifiche di sistema del browser</span></label>
     <div class="actions compact-actions">
       <button type="button" id="markAllReadBtn" class="secondary">Segna tutte come lette</button>
       <button type="button" id="clearNotifBtn" class="secondary">Svuota</button>
@@ -101,7 +117,7 @@
   <div class="info-card">
     <img src="./assets/logo.png" alt="Logo OCP" width="96" height="96">
     <h3>OCP – Mappa ed Obbiettivi</h3>
-    <p><b>Versione:</b> <span id="infoVersion">1.8.3</span></p>
+    <p><b>Versione:</b> <span id="infoVersion">1.8.4</span></p>
     <p><b>Autore:</b> <span id="infoAuthor">xorse.it</span></p>
     <p class="hint">PWA per servizi operativi sul campo con backend PHP e mappa Leaflet.</p>
   </div>

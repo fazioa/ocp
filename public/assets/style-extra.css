@@ -109,3 +109,12 @@ button.danger{background:#b91c1c;color:#fff}
 @media(max-width:800px){.map-layout{grid-template-columns:minmax(0,1fr) 220px;gap:8px}.people-panel{padding:10px}}
 @media(max-width:600px){.map-layout{grid-template-columns:minmax(0,1fr)}.people-panel{height:auto;min-height:0;max-height:230px;padding:12px}.map-layout #map{order:0}.people-panel{order:1}}
 @media(max-width:650px){.access-layout{grid-template-columns:minmax(0,1fr)}#accessMap{height:260px}.access-pin-list{max-height:240px}}
+
+.main-menu-wrap{position:relative;margin-left:4px}
+.main-menu-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:44px;height:40px;padding:0}
+.hamburger{display:flex;flex-direction:column;gap:5px}
+.hamburger span{display:block;width:20px;height:2px;background:currentColor;border-radius:2px}
+.menu-badge{position:absolute;top:-6px;right:-6px}
+.main-menu{position:absolute;top:calc(100% + 8px);right:0;min-width:220px;background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 12px 32px #0f172a33;padding:6px;z-index:1500;display:flex;flex-direction:column}
+.main-menu-item{background:transparent;color:#0f172a;text-align:left;padding:12px;border-radius:8px;font-weight:600}
+.main-menu-item:hover{background:#f1f5f9}

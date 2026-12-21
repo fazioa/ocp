@@ -33,7 +33,8 @@ function currentTokenHash(): ?string {
 function user(PDO $db): array {
   $hash=currentTokenHash();
   if($hash===null) out(401,['error'=>'Autenticazione richiesta']);
-  $q=$db->prepare("SELECT u.id,u.nome,u.email,u.ruolo,u.icona FROM auth_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.scade_il>NOW() AND u.attivo=1");
+  $colorSelect=tableColumnExists($db,'users','colore')?',u.colore':",'#2563eb' colore";
+  $q=$db->prepare("SELECT u.id,u.nome,u.email,u.ruolo,u.icona$colorSelect FROM auth_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.scade_il>NOW() AND u.attivo=1");
   $q->execute([$hash]); $u=$q->fetch(PDO::FETCH_ASSOC);
   if(!$u) out(401,['error'=>'Token non valido o scaduto']); return $u;
 }
@@ -471,7 +472,7 @@ try {
     $window=max(1,min(60,(int)($config['app']['login_window_minutes']??15)));$limit=max(3,min(30,(int)($config['app']['login_max_attempts']??8)));
     $q=$pdo->prepare("SELECT COUNT(*) FROM login_attempts WHERE tentato_il>=DATE_SUB(NOW(),INTERVAL ? MINUTE) AND (email_hash=? OR ip_hash=?)");$q->execute([$window,$emailHash,$ipHash]);
     if((int)$q->fetchColumn()>=$limit)out(429,['error'=>'Troppi tentativi. Riprova più tardi.']);
-    $q=$pdo->prepare('SELECT id,nome,email,password_hash,ruolo,icona FROM users WHERE email=? AND attivo=1');$q->execute([$email]);$u=$q->fetch();
+    $colorSelect=tableColumnExists($pdo,'users','colore')?',colore':",'#2563eb' colore";$q=$pdo->prepare("SELECT id,nome,email,password_hash,ruolo,icona$colorSelect FROM users WHERE email=? AND attivo=1");$q->execute([$email]);$u=$q->fetch();
     if(!$u||!password_verify($pass,$u['password_hash'])){$q=$pdo->prepare('INSERT INTO login_attempts(email_hash,ip_hash) VALUES(?,?)');$q->execute([$emailHash,$ipHash]);audit($pdo,$config,null,'login_fallito',null,null,[]);out(401,['error'=>'Email o password non corretti']);}
     $q=$pdo->prepare('DELETE FROM login_attempts WHERE email_hash=? OR ip_hash=?');$q->execute([$emailHash,$ipHash]);audit($pdo,$config,(int)$u['id'],'login', 'user',(int)$u['id']);
     $raw=bin2hex(random_bytes(32));$days=max(1,min(90,(int)$config['app']['token_days']));
@@ -491,6 +492,19 @@ try {
   maybeRunRetention($pdo,$config);
   if($method==='GET'&&$path==='/me')out(200,['user'=>$u]);
   if($method==='PUT'&&$path==='/me/icon'){$b=body();$icon=iconInput($b['icona']??null);$q=$pdo->prepare('UPDATE users SET icona=? WHERE id=?');$q->execute([$icon,$u['id']]);audit($pdo,$config,(int)$u['id'],'icona_utente_modificata','user',(int)$u['id'],['icona'=>$icon]);$u['icona']=$icon;out(200,['user'=>$u]);}
+  if($method==='PUT'&&$path==='/me/preferences'){
+    $b=body();$sets=[];$values=[];
+    if(array_key_exists('icona',$b)){$icon=iconInput($b['icona']);$sets[]='icona=?';$values[]=$icon;$u['icona']=$icon;}
+    if(array_key_exists('colore',$b)){
+      if(!tableColumnExists($pdo,'users','colore'))out(409,['error'=>'Colonna colore mancante: esegui database/upgrade-v1.8.4.sql']);
+      $color=pinColor($b['colore'],'#2563eb');$sets[]='colore=?';$values[]=$color;$u['colore']=$color;
+    }
+    need($sets!==[],'Nessun parametro da aggiornare');
+    $values[]=$u['id'];
+    $q=$pdo->prepare('UPDATE users SET '.implode(',',$sets).' WHERE id=?');$q->execute($values);
+    audit($pdo,$config,(int)$u['id'],'parametri_utente_modificati','user',(int)$u['id'],['icona'=>$u['icona'],'colore'=>$u['colore']??null]);
+    out(200,['user'=>$u]);
+  }
   if($method==='POST'&&$path==='/logout'){preg_match('/^Bearer\s+([A-Fa-f0-9]{64})\s*$/i',authorizationHeader(),$m);$q=$pdo->prepare('DELETE FROM auth_tokens WHERE token_hash=?');$q->execute([hash('sha256',$m[1]??'')]);audit($pdo,$config,(int)$u['id'],'logout','user',(int)$u['id']);out(200,['ok'=>true]);}
   if($path==='/pins'&&$method==='GET'){
     $since=$_GET['since']??null;
@@ -641,7 +655,7 @@ try {
     $settings=mapSettings($pdo);
     $hasMovementColumns=tableColumnExists($pdo,'positions','velocita_ms')&&tableColumnExists($pdo,'positions','direzione_gradi');
     $movementSelect=$hasMovementColumns?',p.velocita_ms,p.direzione_gradi':',NULL velocita_ms,NULL direzione_gradi';
-    $q=$pdo->query("SELECT u.id user_id,u.nome,u.icona,p.lat,p.lng,p.precisione,p.aggiornato_il$movementSelect,(SELECT MAX(s.inizio) FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) turno_inizio FROM users u LEFT JOIN positions p ON p.user_id=u.id WHERE u.attivo=1 AND EXISTS (SELECT 1 FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) ORDER BY u.nome");
+    $userColorSelect=tableColumnExists($pdo,'users','colore')?',u.colore':",NULL colore";$q=$pdo->query("SELECT u.id user_id,u.nome,u.icona$userColorSelect,p.lat,p.lng,p.precisione,p.aggiornato_il$movementSelect,(SELECT MAX(s.inizio) FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) turno_inizio FROM users u LEFT JOIN positions p ON p.user_id=u.id WHERE u.attivo=1 AND EXISTS (SELECT 1 FROM shifts s WHERE s.user_id=u.id AND s.fine IS NULL) ORDER BY u.nome");
     $items=$q->fetchAll();
     $logHasMovementColumns=tableColumnExists($pdo,'position_log','velocita_ms')&&tableColumnExists($pdo,'position_log','direzione_gradi');
     $logMovementSelect=$logHasMovementColumns?',velocita_ms,direzione_gradi':',NULL velocita_ms,NULL direzione_gradi';
@@ -916,7 +930,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.3 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.4 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -933,7 +947,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.3 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.4 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);

@@ -3,6 +3,7 @@ CREATE TABLE users (
  id INT AUTO_INCREMENT PRIMARY KEY,
  nome VARCHAR(100) NOT NULL,
  icona VARCHAR(32) NOT NULL DEFAULT 'user',
+ colore CHAR(7) NOT NULL DEFAULT '#2563eb',
  email VARCHAR(190) NOT NULL UNIQUE,
  password_hash VARCHAR(255) NOT NULL,
  ruolo ENUM('admin','ufficio','operatore','ospite') NOT NULL DEFAULT 'operatore',

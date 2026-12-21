@@ -37,9 +37,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.3';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.4';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.3'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.4'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -60,7 +60,7 @@ function initMap() {
   $('editModeBtn').classList.toggle('hidden',!canManagePins());
   $('newPinBtn').classList.toggle('hidden',!canCreatePin());
   $('usersBtn').classList.toggle('hidden',me?.ruolo!=='admin');
-  $('profileBtn').textContent=`Icona ${iconInfo(me?.icona).glyph}`;
+
   fillPinIconChoices();
   fillUserIconPicker();
 }
@@ -473,9 +473,11 @@ async function saveGuestPinAccess(){
 }
 function renderNotifications(){
   const unread=pinNotifications.filter(n=>!n.read).length;
-  const badge=$('notifBadge');
-  badge.textContent=String(unread);
-  badge.classList.toggle('hidden',unread===0);
+  for(const badge of [$('notifBadge'),$('notifBadgeParams')]){
+    if(!badge)continue;
+    badge.textContent=String(unread);
+    badge.classList.toggle('hidden',unread===0);
+  }
   const list=$('notifList');
   if(!pinNotifications.length){list.innerHTML='<li class="user-empty">Nessuna notifica recente</li>';return;}
   list.innerHTML=pinNotifications.map(n=>`<li class="notif-item ${n.read?'':'unread'}"><button type="button" class="notif-item-btn" data-notif-id="${n.id}"><span class="notif-kind">${n.type==='added'?'Nuovo pin':'Pin modificato'}</span><b>${esc(n.title)}</b><small>${esc(n.time)}</small></button></li>`).join('');
@@ -592,7 +594,7 @@ async function refresh() {
   } catch(err){ if(err.message.includes('Autentic')) logout(); else $('status').textContent=err.message; }
 }
 const USER_TRAIL_COLORS=['#16a34a','#2563eb','#dc2626','#9333ea','#ea580c','#0891b2','#db2777','#65a30d'];
-function userTrailColor(userId){return USER_TRAIL_COLORS[Math.abs(Number(userId)||0)%USER_TRAIL_COLORS.length];}
+function userTrailColor(user){if(user&&/^#[0-9a-f]{6}$/i.test(String(user.colore||'')))return user.colore;const userId=user?.user_id??user;return USER_TRAIL_COLORS[Math.abs(Number(userId)||0)%USER_TRAIL_COLORS.length];}
 function formatSpeedKmh(value){
   const n=Number(value);
   if(!Number.isFinite(n))return '— km/h';
@@ -605,7 +607,7 @@ function drawUsers(items) {
   if(mapSettings.breadcrumbs_enabled){
     for(const u of items){
       const crumbs=Array.isArray(u.briciole)?u.briciole:[];
-      const color=userTrailColor(u.user_id);
+      const color=userTrailColor(u);
       crumbs.forEach((c,idx)=>{
         const ageRatio=crumbs.length>1?idx/(crumbs.length-1):1;
         const opacity=Math.max(.12,Number(mapSettings.breadcrumbs_opacity??.65)*(.25+.75*ageRatio));
@@ -635,7 +637,7 @@ function drawUsers(items) {
       const speed=mapSettings.show_speed?`<span class="operator-speed-label">${esc(speedLabel)}</span>`:'';
       const markerIcon=L.divIcon({
         className:'operator-marker',
-        html:`<div class="operator-marker-wrap ${stale?'stale':''} ${moving?'moving':'stopped'}">${arrow}<div class="operator-marker-inner ${stale?'stale':''}"><span class="operator-glyph">${esc(icon.glyph)}</span>${stop}</div>${speed}</div>`,
+        html:`<div class="operator-marker-wrap ${stale?'stale':''} ${moving?'moving':'stopped'}">${arrow}<div class="operator-marker-inner ${stale?'stale':''}" style="border-color:${userTrailColor(u)}"><span class="operator-glyph">${esc(icon.glyph)}</span>${stop}</div>${speed}</div>`,
         iconSize:[58,58],iconAnchor:[29,29],
       });
       const popupState=stale?'Non aggiornato':moving?`In movimento · ${esc(speedLabel)}`:`Fermo · ${esc(speedLabel)}`;
@@ -773,8 +775,8 @@ function stopGps(){nativeGpsSequence++;if(gpsWatch!==null)navigator.geolocation.
 $('logoutBtn').addEventListener('click',logout);
 $('infoBtn').addEventListener('click',()=>$('infoDialog').showModal());
 $('notifBtn').addEventListener('click',()=>{
-  $('browserNotifToggle').checked=localStorage.getItem('ocp_browser_notif')==='1' && 'Notification' in window && Notification.permission==='granted';
   renderNotifications();
+  if($('iconDialog').open)$('iconDialog').close();
   $('notifDialog').showModal();
 });
 $('browserNotifToggle').addEventListener('change',async e=>{
@@ -840,10 +842,24 @@ $('userRole').addEventListener('change',()=>{$('guestRoleHelp').classList.toggle
 $('accessPinSearch').addEventListener('input',renderAccessPins);
 $('saveAccess').addEventListener('click',saveGuestPinAccess);
 $('cancelAccess').addEventListener('click',()=>$('accessDialog').close());
-$('profileBtn').addEventListener('click',()=>$('iconDialog').showModal());
+function closeMainMenu(){$('mainMenu').classList.add('hidden');$('mainMenuBtn').setAttribute('aria-expanded','false');}
+$('mainMenuBtn').addEventListener('click',e=>{e.stopPropagation();const menu=$('mainMenu');const open=menu.classList.toggle('hidden')===false;$('mainMenuBtn').setAttribute('aria-expanded',String(open));});
+document.addEventListener('click',e=>{if(!$('mainMenu').classList.contains('hidden')&&!e.target.closest('.main-menu-wrap'))closeMainMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMainMenu();});
+document.querySelectorAll('.main-menu-item').forEach(b=>b.addEventListener('click',closeMainMenu));
+$('profileBtn').addEventListener('click',()=>{
+  $('userColor').value=/^#[0-9a-f]{6}$/i.test(String(me?.colore||''))?me.colore:'#2563eb';
+  $('userColorMessage').textContent='';
+  $('browserNotifToggle').checked=localStorage.getItem('ocp_browser_notif')==='1' && 'Notification' in window && Notification.permission==='granted';
+  $('iconDialog').showModal();
+});
+$('saveUserColorBtn').addEventListener('click',async()=>{
+  try{const r=await api('/me/preferences',{method:'PUT',body:JSON.stringify({colore:$('userColor').value})});me=r.user;$('userColorMessage').textContent='';toast('Colore salvato');await refresh();}
+  catch(err){$('userColorMessage').textContent=err.message;}
+});
 $('iconPicker').addEventListener('click',async e=>{
   const b=e.target.closest('[data-icon]');if(!b)return;
-  try{const r=await api('/me/icon',{method:'PUT',body:JSON.stringify({icona:b.dataset.icon})});me=r.user;$('profileBtn').textContent=`Icona ${iconInfo(me.icona).glyph}`;$('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;fillUserIconPicker();$('iconDialog').close();await refresh();}
+  try{const r=await api('/me/icon',{method:'PUT',body:JSON.stringify({icona:b.dataset.icon})});me=r.user;$('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;fillUserIconPicker();$('iconDialog').close();await refresh();}
   catch(err){toast(err.message);}
 });
 $('pinForm').addEventListener('submit',savePin);
