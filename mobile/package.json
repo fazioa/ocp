@@ -1,6 +1,6 @@
 {
   "name": "ocp-mobile",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "private": true,
   "description": "Wrapper Capacitor per l'app OCP con geolocalizzazione in background",
   "scripts": {

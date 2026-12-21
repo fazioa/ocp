@@ -37,9 +37,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.2';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.3';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.2'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.3'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -672,7 +672,9 @@ function openPinForm(pin,latlng,suggestedTitle='') {
   $('pinName').value=pin?.titolo||suggestedTitle||''; $('pinDescription').value=pin?.descrizione||'';
   $('pinLat').value=coordValue(pin?.lat??latlng?.lat); $('pinLng').value=coordValue(pin?.lng??latlng?.lng);
   $('pinIcon').value=pin?.icona||'pin';$('pinColor').value=safeColor(pin?.colore||'#dc2626');
-  $('pinState').value=pin?.stato||'attivo'; $('editDialog').showModal();
+  $('pinState').value=pin?.stato||'attivo';
+  $('deletePinBtn').classList.toggle('hidden',!(pin&&editMode&&canManagePins()));
+  $('editDialog').showModal();
 }
 async function savePin(e) {
   e.preventDefault();
@@ -684,6 +686,21 @@ async function savePin(e) {
   const body={titolo:$('pinName').value,descrizione:$('pinDescription').value,lat,lng,stato:$('pinState').value,icona:$('pinIcon').value,colore:$('pinColor').value};
   try { const res=await api(id?`/pins/${id}`:'/pins',{method:id?'PUT':'POST',body:JSON.stringify(body)}); if(!id && res?.id)ignoreNextNotifyPinIds.add(Number(res.id)); $('editDialog').close();await refresh();toast('Pin salvato'); }
   catch(err){if(id)ignoreNextNotifyPinIds.delete(Number(id));toast(err.message);}
+}
+
+async function deletePin() {
+  const id=$('pinForm').dataset.id;
+  if(!id||!editMode||!canManagePins())return;
+  const title=$('pinName').value.trim()||'questo pin';
+  if(!window.confirm(`Eliminare definitivamente il pin "${title}"?\n\nVerranno rimossi anche commenti, fotografie e storico degli spostamenti. L'operazione non è reversibile.`))return;
+  try {
+    await api(`/pins/${id}`,{method:'DELETE'});
+    pins.delete(Number(id));
+    $('editDialog').close();
+    if($('pinDialog').open)$('pinDialog').close();
+    await refresh();
+    toast('Pin eliminato');
+  } catch(err){ toast(err.message); }
 }
 async function showPin(id) {
   try {
@@ -831,6 +848,7 @@ $('iconPicker').addEventListener('click',async e=>{
 });
 $('pinForm').addEventListener('submit',savePin);
 $('cancelPin').addEventListener('click',()=>$('editDialog').close());
+$('deletePinBtn').addEventListener('click',deletePin);
 $('newPinBtn').addEventListener('click',()=>{const c=map.getCenter();openPinForm(null,c);});
 $('editModeBtn').addEventListener('click',()=>{if(!editMode){if(window.confirm('Attivare la modalità modifica? I pin diventeranno trascinabili.'))setEditMode(true);}else setEditMode(false);});
 $('shiftBtn').addEventListener('click',()=>shiftActive?shiftEnd():shiftStart());

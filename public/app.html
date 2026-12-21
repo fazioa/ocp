@@ -18,7 +18,7 @@
   <div class="splash-card">
     <img src="./assets/logo.png" alt="Logo OCP" class="splash-logo" width="112" height="112">
     <strong class="splash-title">OCP</strong>
-    <span id="splashVersionText" class="splash-meta">Versione 1.8.2</span>
+    <span id="splashVersionText" class="splash-meta">Versione 1.8.3</span>
   </div>
 </div>
 <header class="topbar">
@@ -77,7 +77,7 @@
     <label>Latitudine<input id="pinLat" type="number" step="0.000001" required></label>
     <label>Longitudine<input id="pinLng" type="number" step="0.000001" required></label>
     <label>Stato<select id="pinState"><option value="attivo">Attivo</option><option value="chiuso">Chiuso</option></select></label>
-    <div class="actions"><button type="submit">Salva</button><button type="button" class="secondary" id="cancelPin">Annulla</button></div>
+    <div class="actions"><button type="submit">Salva</button><button type="button" class="secondary" id="cancelPin">Annulla</button><button type="button" class="danger hidden" id="deletePinBtn">Elimina pin</button></div>
   </form>
 </dialog>
 <dialog id="iconDialog">
@@ -101,7 +101,7 @@
   <div class="info-card">
     <img src="./assets/logo.png" alt="Logo OCP" width="96" height="96">
     <h3>OCP – Mappa ed Obbiettivi</h3>
-    <p><b>Versione:</b> <span id="infoVersion">1.8.2</span></p>
+    <p><b>Versione:</b> <span id="infoVersion">1.8.3</span></p>
     <p><b>Autore:</b> <span id="infoAuthor">xorse.it</span></p>
     <p class="hint">PWA per servizi operativi sul campo con backend PHP e mappa Leaflet.</p>
   </div>

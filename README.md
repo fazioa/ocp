@@ -1,6 +1,6 @@
 # OCP – PWA per servizi sul campo
 
-Versione 1.8.2 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
+Versione 1.8.3 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 
 ## Struttura
 

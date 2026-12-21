@@ -106,6 +106,7 @@ function telegramAvailableEvents(): array {
     'pin_creato'=>'Aggiunta pin',
     'pin_modificato'=>'Modifica pin',
     'pin_spostato'=>'Spostamento pin',
+    'pin_eliminato'=>'Eliminazione pin',
     'commento_creato'=>'Inserimento commento',
     'foto_caricata'=>'Caricamento foto',
     'utente_creato'=>'Creazione utente',
@@ -121,7 +122,7 @@ function telegramAvailableEvents(): array {
 }
 function telegramSettings(PDO $db): array {
   $saved=readAppSettings($db);
-  $defaultEvents=['login','turno_iniziato','pin_creato','pin_modificato','pin_spostato','commento_creato'];
+  $defaultEvents=['login','turno_iniziato','pin_creato','pin_modificato','pin_spostato','pin_eliminato','commento_creato'];
   $events=$defaultEvents;
   if(array_key_exists('telegram_events',$saved)){
     $decoded=json_decode((string)$saved['telegram_events'],true);
@@ -540,6 +541,49 @@ try {
       out(200,['ok'=>true]);
     }
   }
+
+  if(preg_match('#^/pins/(\d+)$#',$path,$m)&&$method==='DELETE'){
+    pinManage($u);$id=(int)$m[1];
+    $q=$pdo->prepare('SELECT titolo FROM pins WHERE id=?');$q->execute([$id]);$title=$q->fetchColumn();
+    if($title===false)out(404,['error'=>'Pin non trovato']);
+    $photoFiles=[];
+    if(tableColumnExists($pdo,'pin_photos','file')){
+      $q=$pdo->prepare('SELECT file FROM pin_photos WHERE pin_id=?');$q->execute([$id]);
+      $photoFiles=$q->fetchAll(PDO::FETCH_COLUMN);
+    }
+    $pdo->beginTransaction();
+    try{
+      // Rimuove prima le righe dipendenti (commenti, foto, spostamenti,
+      // permessi ospiti ed eventuali tabelle aggiuntive con FK verso pins,
+      // come nello schema di produzione) poi il pin.
+      $deps=[];
+      try{
+        $q=$pdo->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME='pins' AND REFERENCED_COLUMN_NAME='id'");
+        $deps=$q->fetchAll();
+      }catch(Throwable){}
+      $seen=[];
+      foreach($deps as $dep){
+        $table=(string)$dep['TABLE_NAME'];$column=(string)$dep['COLUMN_NAME'];
+        if($table==='pins'||isset($seen[$table.'.'.$column]))continue;
+        if(!preg_match('/^[A-Za-z0-9_]+$/',$table)||!preg_match('/^[A-Za-z0-9_]+$/',$column))continue;
+        $seen[$table.'.'.$column]=true;
+        $del=$pdo->prepare("DELETE FROM `$table` WHERE `$column`=?");$del->execute([$id]);
+      }
+      foreach(['pin_moves','pin_comments','pin_photos','guest_pin_access'] as $table){
+        if(isset($seen[$table.'.pin_id']))continue;
+        try{$del=$pdo->prepare("DELETE FROM `$table` WHERE pin_id=?");$del->execute([$id]);}catch(Throwable){}
+      }
+      $del=$pdo->prepare('DELETE FROM pins WHERE id=?');$del->execute([$id]);
+      $pdo->commit();
+    }catch(Throwable $e){
+      if($pdo->inTransaction())$pdo->rollBack();
+      throw $e;
+    }
+    $dir=rtrim((string)($config['photo_storage']??''),'/');
+    if($dir!=='')foreach($photoFiles as $file){$full=$dir.'/'.basename((string)$file);if(is_file($full))@unlink($full);}
+    audit($pdo,$config,(int)$u['id'],'pin_eliminato','pin',$id,['titolo'=>(string)$title]);
+    out(200,['ok'=>true]);
+  }
   if(preg_match('#^/pins/(\d+)/move$#',$path,$m)&&$method==='PUT'){
     pinManage($u);$id=(int)$m[1];[$lat,$lng]=coords(body());$pdo->beginTransaction();$q=$pdo->prepare('SELECT lat,lng FROM pins WHERE id=? FOR UPDATE');$q->execute([$id]);$old=$q->fetch();if(!$old){$pdo->rollBack();out(404,['error'=>'Pin non trovato']);}
     $q=$pdo->prepare('UPDATE pins SET lat=?,lng=? WHERE id=?');$q->execute([$lat,$lng,$id]);$q=$pdo->prepare('INSERT INTO pin_moves(pin_id,user_id,lat_old,lng_old,lat_new,lng_new) VALUES(?,?,?,?,?,?)');$q->execute([$id,$u['id'],$old['lat'],$old['lng'],$lat,$lng]);$pdo->commit();audit($pdo,$config,(int)$u['id'],'pin_spostato','pin',$id);out(200,['ok'=>true]);
@@ -872,7 +916,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.2 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.3 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -889,7 +933,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.2 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.3 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
