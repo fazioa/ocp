@@ -2,9 +2,9 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const cfg = window.APP_CONFIG || {};
-  $('appVersionText').textContent = `v${cfg.appVersion || '1.9.2'}`;
+  $('appVersionText').textContent = `v${cfg.appVersion || '1.9.3'}`;
   $('appAuthorText').textContent = cfg.authorName || 'xorse.it';
-  $('splashVersionText').textContent = `Versione ${cfg.appVersion || '1.9.2'} · ${cfg.authorName || 'xorse.it'}`;
+  $('splashVersionText').textContent = `Versione ${cfg.appVersion || '1.9.3'} · ${cfg.authorName || 'xorse.it'}`;
 
   const hideSplash = () => {
     const splash = $('splashScreen');
