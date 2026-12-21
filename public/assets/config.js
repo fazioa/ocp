@@ -2,14 +2,14 @@
 const appRoot = new URL('./', document.baseURI);
 window.APP_CONFIG = {
   appName: 'OCP',
-  appVersion: '1.8.6',
+  appVersion: '1.8.7',
   // Personalizza il nome autore mostrato nella pagina di accesso e nella finestra Info.
   authorName: 'xorse.it',
   apiBase: window.OBSERVAZIONE_API_BASE || new URL('api', appRoot).pathname.replace(/\/$/, ''),
   serviceWorkerUrl: new URL('sw.js', appRoot).pathname,
   pollMs: 8000,
   allowOperatorPinCreate: false,
-  satelliteUrl: null, // Es. 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+  satelliteUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   satelliteAttribution: 'Tiles © Esri'
 };
 window.APP_ICONS = [

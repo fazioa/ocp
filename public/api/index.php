@@ -930,7 +930,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.6 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -947,7 +947,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.6 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);

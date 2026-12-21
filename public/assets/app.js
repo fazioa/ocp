@@ -37,9 +37,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.6';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.7';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.6'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.7'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -53,7 +53,7 @@ function initMap() {
   if(map) return;
   map=L.map('map').setView([43.55,10.31],13);
   baseLayer=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
-  if(APP_CONFIG.satelliteUrl) satelliteLayer=L.tileLayer(APP_CONFIG.satelliteUrl,{maxZoom:19,attribution:APP_CONFIG.satelliteAttribution});
+  satelliteLayer=L.tileLayer(APP_CONFIG.satelliteUrl||'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:APP_CONFIG.satelliteAttribution||'Tiles © Esri'});
   pinLayer=L.layerGroup().addTo(map); userLayer=L.layerGroup().addTo(map);
   map.on('click',e=>{ if(editMode && canManagePins()) return; if(canCreatePin() && window.confirm('Creare un pin in questo punto?')) openPinForm(null,e.latlng); });
   $('layerBtn').disabled=!satelliteLayer;
