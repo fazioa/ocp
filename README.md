@@ -1,6 +1,6 @@
 # OCP – PWA per servizi sul campo
 
-Versione 1.8.7 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
+Versione 1.9 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 
 ## Struttura
 
@@ -10,6 +10,7 @@ Versione 1.8.7 – PHP 8.x + MySQL/MariaDB + PWA Leaflet.
 - `database/upgrade-v1.4.sql`: migrazione per ospiti e accesso ai pin.
 - `database/upgrade-v1.5.sql`: migrazione per eliminazione utenti con storico e tabella `app_settings` per la retention.
 - `database/upgrade-v1.8.sql`: migrazione per velocità/direzione GPS e traccia a briciole degli utenti in servizio.
+- `database/upgrade-v1.9.sql`: migrazione per le indagini (tabella `investigations`, `pins.investigation_id`, indagine iniziale Wingless).
 - `scripts/retention.php`: script CLI opzionale per eseguire la pulizia retention da cron.
 - `docs/DECISIONI.md`: decisioni e limiti noti.
 - `docs/INSTALL-ARUBA.md`: installazione senza SSH/Composer.
@@ -55,6 +56,10 @@ Principali rotte:
 - `GET/PUT /maintenance/retention`, `POST /maintenance/retention/run` (admin, configurazione ed esecuzione pulizia)
 - `GET/PUT /maintenance/telegram`, `POST /maintenance/telegram/test` (admin, configurazione bot Telegram audit)
 - `GET/PUT /maintenance/map` (admin, freccia di direzione, velocità e briciole degli utenti in servizio)
+- `GET/POST /investigations`, `PUT/DELETE /investigations/{id}`, `POST /investigations/{id}/open` (indagini; gestione admin/ufficio, indagine corrente visibile a tutti)
+- `GET /export/report?format=csv|pdf` (admin/ufficio, report pin/commenti/foto dell'indagine corrente, senza percorsi)
+- `GET /maintenance/audit?limit=&offset=&q=` (admin, registro audit paginato, fino a 500 righe)
+- `GET /maintenance/backup` (admin, ZIP con dump SQL completo e foto; richiede ZipArchive)
 - `GET /geocode/search`, `GET /geocode/reverse` (ricerca e reverse geocoding indirizzi via Nominatim)
 - `POST /cron/retention` (opzionale con header `X-Cron-Token` configurato)
 

@@ -32,3 +32,5 @@
 - `mobile/scripts/build-web.mjs`
 - `mobile/ANDROID-SETUP.md`
 - `database/upgrade-v1.8.sql`, `database/upgrade-v1.8.2.sql` — migrazione velocità/direzione GPS per freccia, velocità e briciole.
+- `database/upgrade-v1.8.4.sql` — colore personale utente.
+- `database/upgrade-v1.9.sql` — indagini: tabella `investigations`, `pins.investigation_id`, indagine iniziale Wingless.

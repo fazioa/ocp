@@ -119,6 +119,12 @@ function telegramAvailableEvents(): array {
     'retention_automatica'=>'Pulizia retention automatica',
     'retention_cron'=>'Pulizia retention cron',
     'mappa_configurata'=>'Impostazioni mappa configurate',
+    'indagine_creata'=>'Nuova indagine aperta',
+    'indagine_aperta'=>'Indagine resa corrente',
+    'indagine_rinominata'=>'Indagine rinominata',
+    'indagine_eliminata'=>'Indagine eliminata',
+    'report_esportato'=>'Report esportato',
+    'backup_scaricato'=>'Backup scaricato',
   ];
 }
 function telegramSettings(PDO $db): array {
@@ -186,6 +192,8 @@ function sendTelegramAudit(PDO $db,array $config,?int $uid,string $action,?strin
       $q=$db->prepare('SELECT titolo FROM pins WHERE id=?');$q->execute([$id]);
       $t=$q->fetchColumn();
       $target=$t!==false?("Pin #{$id}: ".$t):"Pin #{$id}";
+    }elseif($type==='investigation'&&$id!==null){
+      $target='Indagine #'.$id.(isset($details['nome'])?': '.$details['nome']:'');
     }elseif($type!==null){
       $target=$id!==null?"{$type} #{$id}":$type;
     }
@@ -215,11 +223,10 @@ function audit(PDO $db,array $config,?int $uid,string $action,?string $type=null
   sendTelegramAudit($db,$config,$uid,$action,$type,$id,$details);
 }
 function appSettingsExists(PDO $db): bool {
-  static $cached=null;
-  if($cached!==null)return $cached;
+  if(array_key_exists('ocp_app_settings_exists',$GLOBALS))return (bool)$GLOBALS['ocp_app_settings_exists'];
   try{$cached=(bool)$db->query("SHOW TABLES LIKE 'app_settings'")->fetchColumn();}
   catch(Throwable){$cached=false;}
-  return $cached;
+  return $GLOBALS['ocp_app_settings_exists']=$cached;
 }
 function readAppSettings(PDO $db): array {
   if(!appSettingsExists($db))return [];
@@ -234,28 +241,57 @@ function saveAppSetting(PDO $db,string $key,?string $value): void {
 }
 
 function tableColumnExists(PDO $db,string $table,string $column): bool {
-  static $cache=[];
+  $cache=$GLOBALS['ocp_column_exists']??[];
   $key=$table.'.'.$column;
   if(array_key_exists($key,$cache))return $cache[$key];
   try{
     $q=$db->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?');
     $q->execute([$table,$column]);
-    return $cache[$key]=(int)$q->fetchColumn()>0;
-  }catch(Throwable){return $cache[$key]=false;}
+    $cache[$key]=(int)$q->fetchColumn()>0;
+  }catch(Throwable){$cache[$key]=false;}
+  $GLOBALS['ocp_column_exists']=$cache;
+  return $cache[$key];
 }
 
 function requiredPinColumnValues(PDO $db,array $knownColumns,array $body): array {
-  // Compatibilita' con schemi di produzione piu' avanti del codice (es.
-  // pins.investigation_id NOT NULL senza default, assente in install.sql):
-  // per ogni colonna obbligatoria non gestita si fornisce un valore valido,
-  // preferendo la prima riga della tabella referenziata dalla FK.
+  return requiredColumnValues($db,'pins',$knownColumns,$body);
+}
+function tableExists(PDO $db,string $table): bool {
+  $cache=$GLOBALS['ocp_table_exists']??[];
+  if(array_key_exists($table,$cache))return $cache[$table];
   try{
-    $q=$db->query("SELECT COLUMN_NAME,DATA_TYPE,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pins'");
-    $columns=$q->fetchAll();
-  }catch(Throwable){return [[],[]];}
+    $q=$db->prepare('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+    $q->execute([$table]);
+    $cache[$table]=(int)$q->fetchColumn()>0;
+  }catch(Throwable){$cache[$table]=false;}
+  $GLOBALS['ocp_table_exists']=$cache;
+  return $cache[$table];
+}
+function markTableExists(string $table,bool $exists=true): void {
+  $cache=$GLOBALS['ocp_table_exists']??[];$cache[$table]=$exists;$GLOBALS['ocp_table_exists']=$cache;
+}
+function markColumnExists(string $table,string $column,bool $exists=true): void {
+  $cache=$GLOBALS['ocp_column_exists']??[];$cache[$table.'.'.$column]=$exists;$GLOBALS['ocp_column_exists']=$cache;
+}
+function tableColumns(PDO $db,string $table): array {
+  try{
+    $q=$db->prepare('SELECT COLUMN_NAME,DATA_TYPE,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? ORDER BY ORDINAL_POSITION');
+    $q->execute([$table]);return $q->fetchAll();
+  }catch(Throwable){return [];}
+}
+function requiredColumnValues(PDO $db,string $table,array $knownColumns,array $body): array {
+  // Compatibilita' con schemi di produzione piu' avanti del codice (es.
+  // pins.investigation_id NOT NULL senza default, o colonne obbligatorie
+  // aggiuntive in investigations): per ogni colonna obbligatoria non gestita
+  // si fornisce un valore valido, preferendo la prima riga della tabella
+  // referenziata dalla FK.
+  if(!preg_match('/^[A-Za-z0-9_]+$/',$table))return [[],[]];
+  $columns=tableColumns($db,$table);
+  if(!$columns)return [[],[]];
   $fk=[];
   try{
-    $q=$db->query("SELECT COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='pins' AND REFERENCED_TABLE_NAME IS NOT NULL");
+    $q=$db->prepare("SELECT COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND REFERENCED_TABLE_NAME IS NOT NULL");
+    $q->execute([$table]);
     foreach($q->fetchAll() as $r)$fk[$r['COLUMN_NAME']]=$r;
   }catch(Throwable){}
   $names=[];$values=[];
@@ -287,6 +323,334 @@ function requiredPinColumnValues(PDO $db,array $knownColumns,array $body): array
     $names[]=$name;$values[]=$value;
   }
   return [$names,$values];
+}
+function investigationNameColumn(PDO $db): ?string {
+  if(!tableExists($db,'investigations'))return null;
+  $names=array_map(static fn($c)=>(string)$c['COLUMN_NAME'],tableColumns($db,'investigations'));
+  foreach(['nome','titolo','name','descrizione'] as $candidate){
+    if(in_array($candidate,$names,true))return $candidate;
+  }
+  return null;
+}
+function insertInvestigation(PDO $db,string $name): int {
+  $nameColumn=investigationNameColumn($db)??'nome';
+  $columns=[$nameColumn];$values=[$name];
+  if(tableColumnExists($db,'investigations','creato_il')){$columns[]='creato_il';$values[]=date('Y-m-d H:i:s');}
+  [$extraColumns,$extraValues]=requiredColumnValues($db,'investigations',$columns,[]);
+  $columns=array_merge($columns,$extraColumns);$values=array_merge($values,$extraValues);
+  $q=$db->prepare('INSERT INTO investigations('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')');
+  $q->execute($values);
+  return (int)$db->lastInsertId();
+}
+function ensureInvestigationsSchema(PDO $db): void {
+  // Rende lo schema compatibile in modo dinamico: in produzione la tabella
+  // investigations e pins.investigation_id esistono gia' (indagine Wingless)
+  // ma con schema non noto al codice; nelle installazioni vecchie mancano.
+  if(!appSettingsExists($db)){
+    $db->exec("CREATE TABLE IF NOT EXISTS app_settings (chiave VARCHAR(64) PRIMARY KEY, valore TEXT NULL, aggiornato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $GLOBALS['ocp_app_settings_exists']=true;
+  }
+  $createdTable=false;$addedColumn=false;
+  if(!tableExists($db,'investigations')){
+    $db->exec("CREATE TABLE investigations (id INT AUTO_INCREMENT PRIMARY KEY, nome VARCHAR(120) NOT NULL, creato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    markTableExists('investigations');markColumnExists('investigations','nome');markColumnExists('investigations','creato_il');
+    $createdTable=true;
+  }
+  if(investigationNameColumn($db)===null){
+    $db->exec("ALTER TABLE investigations ADD COLUMN nome VARCHAR(120) NOT NULL DEFAULT ''");
+    markColumnExists('investigations','nome');
+  }
+  if(!tableColumnExists($db,'pins','investigation_id')){
+    $idType='INT';
+    foreach(tableColumns($db,'investigations') as $c){
+      if($c['COLUMN_NAME']==='id'&&preg_match('/^[a-z]+(?:\(\d+\))?(?: unsigned)?$/i',(string)$c['COLUMN_TYPE']))$idType=(string)$c['COLUMN_TYPE'];
+    }
+    $db->exec("ALTER TABLE pins ADD COLUMN investigation_id $idType NULL, ADD INDEX idx_pins_investigation (investigation_id)");
+    markColumnExists('pins','investigation_id');
+    $addedColumn=true;
+    try{$db->exec('ALTER TABLE pins ADD CONSTRAINT fk_pins_investigation FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE');}catch(Throwable $e){error_log('[ocp-investigations] FK non aggiunta: '.$e->getMessage());}
+  }
+  $settings=readAppSettings($db);
+  $count=(int)$db->query('SELECT COUNT(*) FROM investigations')->fetchColumn();
+  if($count===0&&empty($settings['investigations_initialized'])&&($createdTable||$addedColumn||appSettingsExists($db))){
+    // Prima attivazione della funzione: l'indagine in corso e' Wingless.
+    // Il flag evita di ricrearla dopo la cancellazione di tutte le indagini.
+    insertInvestigation($db,'Wingless');
+    $count=1;
+  }
+  if($count>0&&empty($settings['investigations_initialized']))saveAppSetting($db,'investigations_initialized','1');
+  if($count>0&&$db->query('SELECT 1 FROM pins WHERE investigation_id IS NULL LIMIT 1')->fetchColumn()){
+    // Pin legacy senza indagine: assegnati alla prima indagine esistente.
+    $db->exec('UPDATE pins SET investigation_id=(SELECT MIN(id) FROM investigations) WHERE investigation_id IS NULL');
+  }
+}
+function investigationRow(PDO $db,int $id): ?array {
+  $nameColumn=investigationNameColumn($db)??'nome';
+  $q=$db->prepare("SELECT id,`$nameColumn` nome FROM investigations WHERE id=?");
+  $q->execute([$id]);$row=$q->fetch();
+  return $row?['id'=>(int)$row['id'],'nome'=>(string)$row['nome']]:null;
+}
+function listInvestigations(PDO $db): array {
+  $nameColumn=investigationNameColumn($db)??'nome';
+  $pinCount=tableColumnExists($db,'pins','investigation_id')
+    ?'(SELECT COUNT(*) FROM pins p WHERE p.investigation_id=i.id)'
+    :'0';
+  $rows=$db->query("SELECT i.id,i.`$nameColumn` nome,$pinCount pin_count FROM investigations i ORDER BY i.id")->fetchAll();
+  return array_map(static fn($r)=>['id'=>(int)$r['id'],'nome'=>(string)$r['nome'],'pin_count'=>(int)$r['pin_count']],$rows);
+}
+function currentInvestigation(PDO $db): ?array {
+  ensureInvestigationsSchema($db);
+  $settings=readAppSettings($db);
+  $savedId=isset($settings['current_investigation_id'])?(int)$settings['current_investigation_id']:0;
+  $current=$savedId>0?investigationRow($db,$savedId):null;
+  if($current===null){
+    // Prima attivazione: l'indagine in corso dichiarata e' Wingless, anche
+    // se in tabella esistono indagini precedenti con id piu' basso.
+    $nameColumn=investigationNameColumn($db)??'nome';
+    $q=$db->prepare("SELECT MIN(id) FROM investigations WHERE `$nameColumn`=?");$q->execute(['Wingless']);
+    $firstId=$q->fetchColumn();
+    if($firstId===false||$firstId===null)$firstId=$db->query('SELECT MIN(id) FROM investigations')->fetchColumn();
+    if($firstId!==false&&$firstId!==null)$current=investigationRow($db,(int)$firstId);
+    $newValue=$current!==null?(string)$current['id']:null;
+    if(appSettingsExists($db)&&($settings['current_investigation_id']??null)!==$newValue)saveAppSetting($db,'current_investigation_id',$newValue);
+  }
+  return $current;
+}
+function setCurrentInvestigation(PDO $db,?int $id): void {
+  ensureInvestigationsSchema($db);
+  saveAppSetting($db,'current_investigation_id',$id!==null?(string)$id:null);
+}
+function deletePinDependents(PDO $db,array $pinIds): array {
+  // Rimuove commenti, foto, spostamenti, permessi ospiti ed eventuali tabelle
+  // aggiuntive con FK verso pins. Restituisce i nomi file delle foto.
+  $pinIds=array_values(array_unique(array_map('intval',$pinIds)));
+  if(!$pinIds)return [];
+  $photoFiles=[];
+  if(tableColumnExists($db,'pin_photos','file')){
+    foreach(array_chunk($pinIds,500) as $chunk){
+      $in=implode(',',array_fill(0,count($chunk),'?'));
+      $q=$db->prepare("SELECT file FROM pin_photos WHERE pin_id IN ($in)");$q->execute($chunk);
+      $photoFiles=array_merge($photoFiles,$q->fetchAll(PDO::FETCH_COLUMN));
+    }
+  }
+  $deps=[];
+  try{
+    $q=$db->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME='pins' AND REFERENCED_COLUMN_NAME='id'");
+    $deps=$q->fetchAll();
+  }catch(Throwable){}
+  $seen=[];
+  $deleteFrom=function(string $table,string $column) use($db,$pinIds): void {
+    foreach(array_chunk($pinIds,500) as $chunk){
+      $in=implode(',',array_fill(0,count($chunk),'?'));
+      $del=$db->prepare("DELETE FROM `$table` WHERE `$column` IN ($in)");$del->execute($chunk);
+    }
+  };
+  foreach($deps as $dep){
+    $table=(string)$dep['TABLE_NAME'];$column=(string)$dep['COLUMN_NAME'];
+    if($table==='pins'||isset($seen[$table.'.'.$column]))continue;
+    if(!preg_match('/^[A-Za-z0-9_]+$/',$table)||!preg_match('/^[A-Za-z0-9_]+$/',$column))continue;
+    $seen[$table.'.'.$column]=true;
+    $deleteFrom($table,$column);
+  }
+  foreach(['pin_moves','pin_comments','pin_photos','guest_pin_access'] as $table){
+    if(isset($seen[$table.'.pin_id'])||!tableExists($db,$table))continue;
+    $deleteFrom($table,'pin_id');
+  }
+  return $photoFiles;
+}
+function unlinkPhotoFiles(array $config,array $photoFiles): void {
+  $dir=rtrim((string)($config['photo_storage']??''),'/');
+  if($dir==='')return;
+  foreach($photoFiles as $file){$full=$dir.'/'.basename((string)$file);if(is_file($full))@unlink($full);}
+}
+function auditQuery(PDO $db,int $limit,int $offset,string $search,string $actionFilter,int $userFilter): array {
+  $where=[];$params=[];
+  if($actionFilter!==''){$where[]='a.azione=?';$params[]=$actionFilter;}
+  if($userFilter>0){$where[]='a.user_id=?';$params[]=$userFilter;}
+  if($search!==''){
+    $like='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';
+    $where[]='(a.azione LIKE ? OR COALESCE(u.nome,\'\') LIKE ? OR COALESCE(a.tipo_oggetto,\'\') LIKE ? OR COALESCE(CAST(a.dettagli AS CHAR),\'\') LIKE ? OR CAST(a.oggetto_id AS CHAR) LIKE ?)';
+    array_push($params,$like,$like,$like,$like,$like);
+  }
+  $from='FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id';
+  $whereSql=$where?' WHERE '.implode(' AND ',$where):'';
+  $q=$db->prepare("SELECT COUNT(*) $from$whereSql");$q->execute($params);
+  $total=(int)$q->fetchColumn();
+  $q=$db->prepare("SELECT a.id,a.user_id,u.nome utente,a.azione,a.tipo_oggetto,a.oggetto_id,a.dettagli,a.ip_hash,a.data $from$whereSql ORDER BY a.id DESC LIMIT ? OFFSET ?");
+  foreach($params as $idx=>$val)$q->bindValue($idx+1,$val,is_int($val)?PDO::PARAM_INT:PDO::PARAM_STR);
+  $q->bindValue(count($params)+1,$limit,PDO::PARAM_INT);
+  $q->bindValue(count($params)+2,$offset,PDO::PARAM_INT);
+  $q->execute();
+  $actions=$db->query('SELECT DISTINCT azione FROM audit_logs ORDER BY azione')->fetchAll(PDO::FETCH_COLUMN);
+  return ['items'=>$q->fetchAll(),'actions'=>$actions,'total'=>$total,'has_more'=>($offset+$limit)<$total];
+}
+function reportData(PDO $db,?array $current): array {
+  $hasInvestigation=tableColumnExists($db,'pins','investigation_id');
+  $sql='SELECT p.*,COALESCE(u.nome,\'Utente eliminato\') creatore FROM pins p LEFT JOIN users u ON u.id=p.creato_da';
+  $params=[];
+  if($hasInvestigation&&$current!==null){$sql.=' WHERE p.investigation_id=?';$params[]=$current['id'];}
+  $sql.=' ORDER BY p.id';
+  $q=$db->prepare($sql);$q->execute($params);$pins=$q->fetchAll();
+  $pinIds=array_map(static fn($p)=>(int)$p['id'],$pins);
+  $comments=[];$photos=[];
+  if($pinIds){
+    foreach(array_chunk($pinIds,500) as $chunk){
+      $in=implode(',',array_fill(0,count($chunk),'?'));
+      $q=$db->prepare("SELECT c.id,c.pin_id,c.testo,c.data,COALESCE(u.nome,'Utente eliminato') autore FROM pin_comments c LEFT JOIN users u ON u.id=c.user_id WHERE c.pin_id IN ($in) ORDER BY c.pin_id,c.data,c.id");
+      $q->execute($chunk);
+      foreach($q->fetchAll() as $row)$comments[(int)$row['pin_id']][]=$row;
+      $fileSelect=tableColumnExists($db,'pin_photos','file')?'ph.file':"'' file";
+      $q=$db->prepare("SELECT ph.id,ph.pin_id,$fileSelect,ph.didascalia,ph.data,ph.scattata_il,COALESCE(u.nome,'Utente eliminato') caricata_da_nome FROM pin_photos ph LEFT JOIN users u ON u.id=ph.caricata_da WHERE ph.pin_id IN ($in) ORDER BY ph.pin_id,ph.data,ph.id");
+      $q->execute($chunk);
+      foreach($q->fetchAll() as $row)$photos[(int)$row['pin_id']][]=$row;
+    }
+  }
+  return [$pins,$comments,$photos];
+}
+function csvField(mixed $value): string {
+  $s=$value===null?'':(string)$value;
+  // Neutralizza le formule Excel nelle celle testuali.
+  if($s!==''&&preg_match('/^[=+\-@\t\r]/',$s)&&!is_numeric($s))$s="'".$s;
+  if(preg_match('/[;"\r\n]/',$s))$s='"'.str_replace('"','""',$s).'"';
+  return $s;
+}
+function buildReportCsv(array $current,array $pins,array $comments,array $photos): string {
+  $header=['tipo','pin_id','titolo','descrizione','stato','lat','lng','icona','colore','creatore','creato_il','modificato_il','commento_id','commento_autore','commento_data','commento_testo','foto_id','foto_didascalia','foto_data','foto_scattata_il','foto_file','foto_caricata_da'];
+  $lines=[implode(';',array_map('csvField',$header))];
+  $row=static function(array $values) use($header): string {
+    $cells=[];
+    foreach($header as $key)$cells[]=csvField($values[$key]??'');
+    return implode(';',$cells);
+  };
+  $lines[]=$row(['tipo'=>'report','titolo'=>$current['nome'],'creato_il'=>date('Y-m-d H:i:s'),'descrizione'=>'Pin: '.count($pins)]);
+  foreach($pins as $p){
+    $lines[]=$row([
+      'tipo'=>'pin','pin_id'=>$p['id'],'titolo'=>$p['titolo'],'descrizione'=>$p['descrizione']??'','stato'=>$p['stato']??'',
+      'lat'=>$p['lat'],'lng'=>$p['lng'],'icona'=>$p['icona']??'','colore'=>$p['colore']??'','creatore'=>$p['creatore']??'',
+      'creato_il'=>$p['creato_il']??'','modificato_il'=>$p['modificato_il']??'',
+    ]);
+    foreach($comments[(int)$p['id']]??[] as $c){
+      $lines[]=$row(['tipo'=>'commento','pin_id'=>$p['id'],'titolo'=>$p['titolo'],'commento_id'=>$c['id'],'commento_autore'=>$c['autore'],'commento_data'=>$c['data'],'commento_testo'=>$c['testo']]);
+    }
+    foreach($photos[(int)$p['id']]??[] as $ph){
+      $lines[]=$row(['tipo'=>'foto','pin_id'=>$p['id'],'titolo'=>$p['titolo'],'foto_id'=>$ph['id'],'foto_didascalia'=>$ph['didascalia']??'','foto_data'=>$ph['data'],'foto_scattata_il'=>$ph['scattata_il']??'','foto_file'=>basename((string)($ph['file']??'')),'foto_caricata_da'=>$ph['caricata_da_nome']??'']);
+    }
+  }
+  return "\xEF\xBB\xBF".implode("\r\n",$lines)."\r\n";
+}
+function pdfText(string $s): string {
+  $converted=function_exists('iconv')?@iconv('UTF-8','Windows-1252//TRANSLIT//IGNORE',$s):false;
+  if($converted===false)$converted=mb_convert_encoding($s,'Windows-1252','UTF-8');
+  $out='';
+  foreach(str_split($converted) as $ch){
+    $code=ord($ch);
+    if($ch==='\\'||$ch==='('||$ch===')')$out.='\\'.$ch;
+    elseif($code<32||$code===127)$out.=sprintf('\\%03o',$code);
+    else $out.=$ch;
+  }
+  return $out;
+}
+function buildReportPdf(array $current,array $pins,array $comments,array $photos): string {
+  // PDF minimale scritto a mano (nessuna libreria): A4, Helvetica/Helvetica-Bold,
+  // testo WinAnsi, piu' pagine. Solo testo: niente percorsi, niente immagini.
+  $lines=[]; // [testo, dimensione, grassetto, spazioExtraPrima]
+  $add=function(string $text,int $size=10,bool $bold=false,int $spaceBefore=0) use(&$lines): void {
+    $maxChars=max(20,(int)floor(495/($size*0.52)));
+    foreach(preg_split('/\r\n|\r|\n/',$text) as $paragraph){
+      $paragraph=trim($paragraph);
+      if($paragraph===''){$lines[]=['',$size,$bold,$spaceBefore];$spaceBefore=0;continue;}
+      $currentLine='';
+      foreach(preg_split('/\s+/u',$paragraph) as $word){
+        while(mb_strlen($word)>$maxChars){
+          if($currentLine!==''){$lines[] =[$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;$currentLine='';}
+          $lines[]=[mb_substr($word,0,$maxChars),$size,$bold,$spaceBefore];$spaceBefore=0;
+          $word=mb_substr($word,$maxChars);
+        }
+        $candidate=$currentLine===''?$word:$currentLine.' '.$word;
+        if(mb_strlen($candidate)>$maxChars&&$currentLine!==''){
+          $lines[] =[$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;$currentLine=$word;
+        }else $currentLine=$candidate;
+      }
+      if($currentLine!==''){$lines[] =[$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;}
+    }
+  };
+  $fmtDate=static function(mixed $v): string {
+    if(!$v)return '-';
+    $ts=strtotime((string)$v);
+    return $ts?date('d/m/Y H:i',$ts):(string)$v;
+  };
+  $add('Report indagine: '.$current['nome'],16,true);
+  $add('Generato il '.date('d/m/Y H:i').' - Pin: '.count($pins),10,false,4);
+  if(!$pins)$add('Nessun pin in questa indagine.',10,false,10);
+  foreach($pins as $p){
+    $add('#'.$p['id'].' '.(string)$p['titolo'],13,true,14);
+    $add('Stato: '.($p['stato']??'-').' - Coordinate: '.$p['lat'].', '.$p['lng'].' - Icona: '.($p['icona']??'-').' - Colore: '.($p['colore']??'-'));
+    $add('Creatore: '.($p['creatore']??'-').' - Creato: '.$fmtDate($p['creato_il']??null).' - Modificato: '.$fmtDate($p['modificato_il']??null));
+    if(trim((string)($p['descrizione']??''))!=='')$add('Descrizione: '.(string)$p['descrizione']);
+    $pinComments=$comments[(int)$p['id']]??[];
+    $add('Commenti ('.count($pinComments).'):',11,true,6);
+    if(!$pinComments)$add('  Nessun commento.');
+    foreach($pinComments as $c)$add('  - '.$fmtDate($c['data']).' '.$c['autore'].': '.$c['testo']);
+    $pinPhotos=$photos[(int)$p['id']]??[];
+    $add('Foto ('.count($pinPhotos).'):',11,true,6);
+    if(!$pinPhotos)$add('  Nessuna foto.');
+    foreach($pinPhotos as $ph){
+      $caption=trim((string)($ph['didascalia']??''));
+      $add('  - #'.$ph['id'].' '.basename((string)($ph['file']??'')).($caption!==''?' - '.$caption:'').' - Caricata: '.$fmtDate($ph['data']).' da '.($ph['caricata_da_nome']??'-').' - Scattata: '.$fmtDate($ph['scattata_il']??null));
+    }
+  }
+  $pages=[];$pageLines=[];$y=792.0;
+  foreach($lines as [$text,$size,$bold,$spaceBefore]){
+    $height=$size+4+$spaceBefore;
+    if($y-$height<50&&$pageLines){$pages[]=$pageLines;$pageLines=[];$y=792.0;}
+    $y-=$height;
+    $pageLines[]=[$text,$size,$bold,$y];
+  }
+  if($pageLines||!$pages)$pages[]=$pageLines;
+  $objects=[];
+  $pageObjectIds=[];
+  $nextId=5; // 1 catalogo, 2 pagine, 3 Helvetica, 4 Helvetica-Bold
+  $pageContents=[];
+  foreach($pages as $page){
+    $stream='';
+    foreach($page as [$text,$size,$bold,$lineY]){
+      if($text==='')continue;
+      $font=$bold?'/F2':'/F1';
+      $stream.='BT '.$font.' '.$size.' Tf 50 '.number_format($lineY,2,'.','').' Td ('.pdfText($text).") Tj ET\n";
+    }
+    $pageContents[]=$stream;
+    $pageObjectIds[]=$nextId;$nextId+=2;
+  }
+  $kids=implode(' ',array_map(static fn($id)=>$id.' 0 R',$pageObjectIds));
+  $objects[1]='<< /Type /Catalog /Pages 2 0 R >>';
+  $objects[2]='<< /Type /Pages /Kids ['.$kids.'] /Count '.count($pages).' >>';
+  $objects[3]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  $objects[4]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  foreach($pageContents as $idx=>$stream){
+    $pageId=$pageObjectIds[$idx];$contentId=$pageId+1;
+    $objects[$pageId]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '.$contentId.' 0 R >>';
+    $objects[$contentId]='<< /Length '.strlen($stream)." >>\nstream\n".$stream.'endstream';
+  }
+  ksort($objects);
+  $pdf="%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+  $offsets=[];
+  foreach($objects as $id=>$content){
+    $offsets[$id]=strlen($pdf);
+    $pdf.=$id." 0 obj\n".$content."\nendobj\n";
+  }
+  $xrefPos=strlen($pdf);
+  $maxId=max(array_keys($objects));
+  $pdf.="xref\n0 ".($maxId+1)."\n0000000000 65535 f \n";
+  for($id=1;$id<=$maxId;$id++)$pdf.=sprintf('%010d 00000 n ',$offsets[$id])."\n";
+  $pdf.="trailer\n<< /Size ".($maxId+1)." /Root 1 0 R >>\nstartxref\n".$xrefPos."\n%%EOF\n";
+  return $pdf;
+}
+function downloadFilename(string $prefix,string $name,string $extension): string {
+  $ascii=function_exists('iconv')?(@iconv('UTF-8','ASCII//TRANSLIT//IGNORE',$name)?:$name):$name;
+  $slug=strtolower((string)preg_replace('/[^A-Za-z0-9]+/','-',$ascii));
+  $slug=trim($slug,'-');
+  if($slug==='')$slug='indagine';
+  return $prefix.'-'.$slug.'-'.date('Ymd-His').'.'.$extension;
 }
 function mapSettings(PDO $db): array {
   $saved=readAppSettings($db);
@@ -506,11 +870,133 @@ try {
     out(200,['user'=>$u]);
   }
   if($method==='POST'&&$path==='/logout'){preg_match('/^Bearer\s+([A-Fa-f0-9]{64})\s*$/i',authorizationHeader(),$m);$q=$pdo->prepare('DELETE FROM auth_tokens WHERE token_hash=?');$q->execute([hash('sha256',$m[1]??'')]);audit($pdo,$config,(int)$u['id'],'logout','user',(int)$u['id']);out(200,['ok'=>true]);}
+  if($path==='/investigations'&&$method==='GET'){
+    $current=currentInvestigation($pdo);
+    $items=listInvestigations($pdo);
+    if($u['ruolo']==='ospite'){
+      $items=$current!==null?array_values(array_filter($items,static fn($i)=>$i['id']===$current['id'])):[];
+    }
+    out(200,['items'=>$items,'current_id'=>$current['id']??null,'current'=>$current]);
+  }
+  if($path==='/investigations'&&$method==='POST'){
+    pinManage($u);
+    ensureInvestigationsSchema($pdo);
+    $name=trim((string)(body()['nome']??''));
+    need($name!==''&&mb_strlen($name)<=120,'Nome indagine non valido');
+    $id=insertInvestigation($pdo,$name);
+    saveAppSetting($pdo,'investigations_initialized','1');
+    setCurrentInvestigation($pdo,$id);
+    audit($pdo,$config,(int)$u['id'],'indagine_creata','investigation',$id,['nome'=>$name]);
+    out(201,['id'=>$id,'nome'=>$name,'current_id'=>$id,'current'=>['id'=>$id,'nome'=>$name]]);
+  }
+  if(preg_match('#^/investigations/(\d+)$#',$path,$m)&&$method==='PUT'){
+    pinManage($u);$id=(int)$m[1];
+    ensureInvestigationsSchema($pdo);
+    $existing=investigationRow($pdo,$id);
+    if($existing===null)out(404,['error'=>'Indagine non trovata']);
+    $name=trim((string)(body()['nome']??''));
+    need($name!==''&&mb_strlen($name)<=120,'Nome indagine non valido');
+    $nameColumn=investigationNameColumn($pdo)??'nome';
+    $q=$pdo->prepare("UPDATE investigations SET `$nameColumn`=? WHERE id=?");$q->execute([$name,$id]);
+    audit($pdo,$config,(int)$u['id'],'indagine_rinominata','investigation',$id,['nome'=>$name,'nome_precedente'=>$existing['nome']]);
+    $current=currentInvestigation($pdo);
+    out(200,['ok'=>true,'id'=>$id,'nome'=>$name,'current_id'=>$current['id']??null,'current'=>$current]);
+  }
+  if(preg_match('#^/investigations/(\d+)/open$#',$path,$m)&&$method==='POST'){
+    pinManage($u);$id=(int)$m[1];
+    ensureInvestigationsSchema($pdo);
+    $existing=investigationRow($pdo,$id);
+    if($existing===null)out(404,['error'=>'Indagine non trovata']);
+    setCurrentInvestigation($pdo,$id);
+    audit($pdo,$config,(int)$u['id'],'indagine_aperta','investigation',$id,['nome'=>$existing['nome']]);
+    out(200,['ok'=>true,'current_id'=>$id,'current'=>$existing]);
+  }
+  if(preg_match('#^/investigations/(\d+)$#',$path,$m)&&$method==='DELETE'){
+    pinManage($u);$id=(int)$m[1];
+    ensureInvestigationsSchema($pdo);
+    $existing=investigationRow($pdo,$id);
+    if($existing===null)out(404,['error'=>'Indagine non trovata']);
+    $settings=readAppSettings($pdo);
+    $wasCurrent=isset($settings['current_investigation_id'])&&(int)$settings['current_investigation_id']===$id;
+    $pinIds=[];
+    if(tableColumnExists($pdo,'pins','investigation_id')){
+      $q=$pdo->prepare('SELECT id FROM pins WHERE investigation_id=?');$q->execute([$id]);
+      $pinIds=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+    }
+    $photoFiles=[];
+    $pdo->beginTransaction();
+    try{
+      $photoFiles=deletePinDependents($pdo,$pinIds);
+      foreach(array_chunk($pinIds,500) as $chunk){
+        $in=implode(',',array_fill(0,count($chunk),'?'));
+        $del=$pdo->prepare("DELETE FROM pins WHERE id IN ($in)");$del->execute($chunk);
+      }
+      // Eventuali altre tabelle con FK verso investigations (schema di
+      // produzione non noto): azzera i riferimenti nullable, rimuovi gli altri.
+      $fkDeps=[];
+      try{
+        $q=$pdo->query("SELECT k.TABLE_NAME,k.COLUMN_NAME,c.IS_NULLABLE FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA=k.TABLE_SCHEMA AND c.TABLE_NAME=k.TABLE_NAME AND c.COLUMN_NAME=k.COLUMN_NAME WHERE k.TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME='investigations' AND k.REFERENCED_COLUMN_NAME='id'");
+        $fkDeps=$q->fetchAll();
+      }catch(Throwable $e){error_log('[ocp-investigations] lettura FK: '.$e->getMessage());}
+      foreach($fkDeps as $dep){
+        $table=(string)$dep['TABLE_NAME'];$column=(string)$dep['COLUMN_NAME'];
+        if($table==='pins'||$table==='investigations')continue;
+        if(!preg_match('/^[A-Za-z0-9_]+$/',$table)||!preg_match('/^[A-Za-z0-9_]+$/',$column))continue;
+        try{
+          if($dep['IS_NULLABLE']==='YES')$pdo->prepare("UPDATE `$table` SET `$column`=NULL WHERE `$column`=?")->execute([$id]);
+          else $pdo->prepare("DELETE FROM `$table` WHERE `$column`=?")->execute([$id]);
+        }catch(Throwable $e){error_log('[ocp-investigations] pulizia FK '.$table.': '.$e->getMessage());}
+      }
+      $del=$pdo->prepare('DELETE FROM investigations WHERE id=?');$del->execute([$id]);
+      if($wasCurrent){
+        $nextId=$pdo->query('SELECT MIN(id) FROM investigations')->fetchColumn();
+        saveAppSetting($pdo,'current_investigation_id',($nextId===false||$nextId===null)?null:(string)(int)$nextId);
+      }
+      $pdo->commit();
+    }catch(Throwable $e){
+      if($pdo->inTransaction())$pdo->rollBack();
+      throw $e;
+    }
+    unlinkPhotoFiles($config,$photoFiles);
+    audit($pdo,$config,(int)$u['id'],'indagine_eliminata','investigation',$id,['nome'=>$existing['nome'],'pin_eliminati'=>count($pinIds)]);
+    $current=currentInvestigation($pdo);
+    out(200,['ok'=>true,'pin_eliminati'=>count($pinIds),'current_id'=>$current['id']??null,'current'=>$current]);
+  }
+  if($path==='/export/report'&&$method==='GET'){
+    pinManage($u);
+    $format=strtolower((string)($_GET['format']??'csv'));
+    need(in_array($format,['csv','pdf'],true),'Formato non valido: usa csv o pdf');
+    $current=currentInvestigation($pdo);
+    if($current===null)out(409,['error'=>'Nessuna indagine aperta: creane una da Indagini']);
+    [$pins,$comments,$photos]=reportData($pdo,$current);
+    audit($pdo,$config,(int)$u['id'],'report_esportato','investigation',$current['id'],['nome'=>$current['nome'],'formato'=>$format,'pin'=>count($pins)]);
+    $filename=downloadFilename('report',$current['nome'],$format);
+    if($format==='csv'){
+      $content=buildReportCsv($current,$pins,$comments,$photos);
+      header('Content-Type: text/csv; charset=utf-8');
+    }else{
+      $content=buildReportPdf($current,$pins,$comments,$photos);
+      header('Content-Type: application/pdf');
+    }
+    header('Content-Disposition: attachment; filename="'.$filename.'"');
+    header('Content-Length: '.strlen($content));
+    echo $content;exit;
+  }
   if($path==='/pins'&&$method==='GET'){
     $since=$_GET['since']??null;
     $guest=$u['ruolo']==='ospite';
-    $sql='SELECT p.*,COALESCE(u.nome,\'Utente eliminato\') creatore FROM pins p LEFT JOIN users u ON u.id=p.creato_da'.($guest?' JOIN guest_pin_access gpa ON gpa.pin_id=p.id AND gpa.user_id=?':'').($since?' WHERE p.modificato_il>?':'').' ORDER BY p.id DESC';
-    $params=[];if($guest)$params[]=$u['id'];if($since)$params[]=$since;
+    $where=[];$params=[];
+    if($guest){
+      $params[]=$u['id'];
+    }else{
+      $current=currentInvestigation($pdo);
+      if(tableColumnExists($pdo,'pins','investigation_id')){
+        if($current!==null){$where[]='p.investigation_id=?';$params[]=$current['id'];}
+        else $where[]='1=0';
+      }
+    }
+    if($since){$where[]='p.modificato_il>?';$params[]=$since;}
+    $sql='SELECT p.*,COALESCE(u.nome,\'Utente eliminato\') creatore FROM pins p LEFT JOIN users u ON u.id=p.creato_da'.($guest?' JOIN guest_pin_access gpa ON gpa.pin_id=p.id AND gpa.user_id=?':'').($where?' WHERE '.implode(' AND ',$where):'').' ORDER BY p.id DESC';
     $q=$pdo->prepare($sql);$q->execute($params);out(200,['items'=>$q->fetchAll()]);
   }
   if($path==='/pins'&&$method==='POST'){
@@ -524,11 +1010,16 @@ try {
     if($hasIcon){$columns[]='icona';$values[]=$icon;}
     if($hasColor){$columns[]='colore';$values[]=$color;}
     $columns[]='creato_da';$values[]=$u['id'];
+    $current=currentInvestigation($pdo);
+    if(tableColumnExists($pdo,'pins','investigation_id')){
+      if($current===null)out(409,['error'=>'Nessuna indagine aperta: creane una da Indagini']);
+      $columns[]='investigation_id';$values[]=$current['id'];
+    }
     [$extraColumns,$extraValues]=requiredPinColumnValues($pdo,$columns,$b);
     $columns=array_merge($columns,$extraColumns);$values=array_merge($values,$extraValues);
     $sql='INSERT INTO pins('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')';
     $q=$pdo->prepare($sql);$q->execute($values);$id=(int)$pdo->lastInsertId();
-    audit($pdo,$config,(int)$u['id'],'pin_creato','pin',$id,['icona'=>$icon,'colore'=>$color]);
+    audit($pdo,$config,(int)$u['id'],'pin_creato','pin',$id,['icona'=>$icon,'colore'=>$color,'investigation_id'=>$current['id']??null]);
     out(201,['id'=>$id]);
   }
   if(preg_match('#^/pins/(\d+)$#',$path,$m)){
@@ -561,40 +1052,16 @@ try {
     $q=$pdo->prepare('SELECT titolo FROM pins WHERE id=?');$q->execute([$id]);$title=$q->fetchColumn();
     if($title===false)out(404,['error'=>'Pin non trovato']);
     $photoFiles=[];
-    if(tableColumnExists($pdo,'pin_photos','file')){
-      $q=$pdo->prepare('SELECT file FROM pin_photos WHERE pin_id=?');$q->execute([$id]);
-      $photoFiles=$q->fetchAll(PDO::FETCH_COLUMN);
-    }
     $pdo->beginTransaction();
     try{
-      // Rimuove prima le righe dipendenti (commenti, foto, spostamenti,
-      // permessi ospiti ed eventuali tabelle aggiuntive con FK verso pins,
-      // come nello schema di produzione) poi il pin.
-      $deps=[];
-      try{
-        $q=$pdo->query("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME='pins' AND REFERENCED_COLUMN_NAME='id'");
-        $deps=$q->fetchAll();
-      }catch(Throwable){}
-      $seen=[];
-      foreach($deps as $dep){
-        $table=(string)$dep['TABLE_NAME'];$column=(string)$dep['COLUMN_NAME'];
-        if($table==='pins'||isset($seen[$table.'.'.$column]))continue;
-        if(!preg_match('/^[A-Za-z0-9_]+$/',$table)||!preg_match('/^[A-Za-z0-9_]+$/',$column))continue;
-        $seen[$table.'.'.$column]=true;
-        $del=$pdo->prepare("DELETE FROM `$table` WHERE `$column`=?");$del->execute([$id]);
-      }
-      foreach(['pin_moves','pin_comments','pin_photos','guest_pin_access'] as $table){
-        if(isset($seen[$table.'.pin_id']))continue;
-        try{$del=$pdo->prepare("DELETE FROM `$table` WHERE pin_id=?");$del->execute([$id]);}catch(Throwable){}
-      }
+      $photoFiles=deletePinDependents($pdo,[$id]);
       $del=$pdo->prepare('DELETE FROM pins WHERE id=?');$del->execute([$id]);
       $pdo->commit();
     }catch(Throwable $e){
       if($pdo->inTransaction())$pdo->rollBack();
       throw $e;
     }
-    $dir=rtrim((string)($config['photo_storage']??''),'/');
-    if($dir!=='')foreach($photoFiles as $file){$full=$dir.'/'.basename((string)$file);if(is_file($full))@unlink($full);}
+    unlinkPhotoFiles($config,$photoFiles);
     audit($pdo,$config,(int)$u['id'],'pin_eliminato','pin',$id,['titolo'=>(string)$title]);
     out(200,['ok'=>true]);
   }
@@ -696,26 +1163,7 @@ try {
   if($path==='/users/audit'&&$method==='GET'){
     role($u,['admin']);
     $limit=max(1,min(200,(int)($_GET['limit']??100)));
-    $actionFilter=trim((string)($_GET['azione']??''));
-    $userFilter=(int)($_GET['user_id']??0);
-    $search=trim((string)($_GET['q']??''));
-    $where=[];$params=[];
-    if($actionFilter!==''){$where[]='a.azione=?';$params[]=$actionFilter;}
-    if($userFilter>0){$where[]='a.user_id=?';$params[]=$userFilter;}
-    if($search!==''){
-      $like='%'.$search.'%';
-      $where[]='(a.azione LIKE ? OR COALESCE(u.nome,\'\') LIKE ? OR COALESCE(a.tipo_oggetto,\'\') LIKE ? OR COALESCE(CAST(a.dettagli AS CHAR),\'\') LIKE ?)';
-      array_push($params,$like,$like,$like,$like);
-    }
-    $sql='SELECT a.id,a.user_id,u.nome utente,a.azione,a.tipo_oggetto,a.oggetto_id,a.dettagli,a.ip_hash,a.data FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id';
-    if($where)$sql.=' WHERE '.implode(' AND ',$where);
-    $sql.=' ORDER BY a.id DESC LIMIT ?';
-    $q=$pdo->prepare($sql);
-    foreach($params as $idx=>$val)$q->bindValue($idx+1,$val,is_int($val)?PDO::PARAM_INT:PDO::PARAM_STR);
-    $q->bindValue(count($params)+1,$limit,PDO::PARAM_INT);
-    $q->execute();
-    $actions=$pdo->query('SELECT DISTINCT azione FROM audit_logs ORDER BY azione')->fetchAll(PDO::FETCH_COLUMN);
-    out(200,['items'=>$q->fetchAll(),'actions'=>$actions]);
+    out(200,auditQuery($pdo,$limit,0,trim((string)($_GET['q']??'')),trim((string)($_GET['azione']??'')),(int)($_GET['user_id']??0)));
   }
   if(preg_match('#^/users/(\d+)/pins$#',$path,$m)&&$method==='GET'){
     role($u,['admin']);$id=(int)$m[1];$q=$pdo->prepare("SELECT id,ruolo FROM users WHERE id=?");$q->execute([$id]);$target=$q->fetch();if(!$target)out(404,['error'=>'Utente non trovato']);
@@ -790,6 +1238,98 @@ try {
     }
     audit($pdo,$config,(int)$u['id'],'utente_eliminato','user',$id,['nome'=>$target['nome'],'email'=>$target['email'],'ruolo'=>$target['ruolo']]);
     out(200,['ok'=>true]);
+  }
+  if($path==='/maintenance/audit'&&$method==='GET'){
+    role($u,['admin']);
+    $limit=max(1,min(500,(int)($_GET['limit']??100)));
+    $offset=max(0,(int)($_GET['offset']??0));
+    out(200,auditQuery($pdo,$limit,$offset,trim((string)($_GET['q']??'')),trim((string)($_GET['azione']??'')),(int)($_GET['user_id']??0)));
+  }
+  if($path==='/maintenance/backup'&&$method==='GET'){
+    role($u,['admin']);
+    if(!class_exists('ZipArchive'))out(501,['error'=>'Backup non disponibile: estensione PHP ZipArchive mancante sul server']);
+    @set_time_limit(0);
+    $stamp=date('Ymd-His');
+    $dumpFile=tempnam(sys_get_temp_dir(),'ocp-dump-');
+    $zipFile=tempnam(sys_get_temp_dir(),'ocp-backup-');
+    if($dumpFile===false||$zipFile===false)out(500,['error'=>'Impossibile creare i file temporanei per il backup']);
+    try{
+      // Dump SQL scritto su file temporaneo riga per riga, senza tenere
+      // l'intero database in memoria.
+      $fh=fopen($dumpFile,'wb');
+      if($fh===false)throw new RuntimeException('Impossibile scrivere il dump temporaneo');
+      $dbName=(string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+      fwrite($fh,"-- Backup OCP\n-- Database: $dbName\n-- Generato: ".date('Y-m-d H:i:s')."\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+      $tables=$pdo->query("SHOW FULL TABLES WHERE Table_type='BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN);
+      $rowCounts=[];
+      foreach($tables as $table){
+        if(!preg_match('/^[A-Za-z0-9_]+$/',(string)$table))continue;
+        $create=$pdo->query("SHOW CREATE TABLE `$table`")->fetch(PDO::FETCH_NUM);
+        fwrite($fh,"DROP TABLE IF EXISTS `$table`;\n".$create[1].";\n\n");
+        $stmt=$pdo->query("SELECT * FROM `$table`");
+        $columnCount=$stmt->columnCount();
+        $meta=[];
+        for($i=0;$i<$columnCount;$i++)$meta[]=$stmt->getColumnMeta($i);
+        $batch=[];$batchBytes=0;$count=0;
+        $flushBatch=function() use(&$batch,&$batchBytes,$fh,$table): void {
+          if(!$batch)return;
+          fwrite($fh,"INSERT INTO `$table` VALUES\n".implode(",\n",$batch).";\n");
+          $batch=[];$batchBytes=0;
+        };
+        while(($row=$stmt->fetch(PDO::FETCH_NUM))!==false){
+          $count++;
+          $values=[];
+          foreach($row as $i=>$value){
+            if($value===null){$values[]='NULL';continue;}
+            $native=strtoupper((string)($meta[$i]['native_type']??''));
+            $flags=$meta[$i]['flags']??[];
+            if(in_array($native,['BINARY','VARBINARY'],true)||in_array('binary',$flags,true)){
+              $values[]=$value===''?"''":'0x'.bin2hex((string)$value);
+            }elseif(in_array($native,['TINY','SHORT','LONG','LONGLONG','INT24','FLOAT','DOUBLE','DECIMAL','NEWDECIMAL'],true)&&is_numeric($value)){
+              $values[]=(string)$value;
+            }else{
+              $values[]=$pdo->quote((string)$value);
+            }
+          }
+          $tuple='('.implode(',',$values).')';
+          $batch[]=$tuple;$batchBytes+=strlen($tuple);
+          if(count($batch)>=100||$batchBytes>=524288)$flushBatch();
+        }
+        $flushBatch();
+        $rowCounts[$table]=$count;
+        fwrite($fh,"\n");
+      }
+      fwrite($fh,"SET FOREIGN_KEY_CHECKS=1;\n");
+      fclose($fh);
+      $zip=new ZipArchive();
+      if($zip->open($zipFile,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new RuntimeException('Impossibile creare l\'archivio ZIP');
+      $zip->addFile($dumpFile,'database.sql');
+      $photoCount=0;
+      $photoDir=rtrim((string)($config['photo_storage']??''),'/');
+      if($photoDir!==''&&is_dir($photoDir)){
+        foreach(scandir($photoDir)?:[] as $entry){
+          $full=$photoDir.'/'.$entry;
+          if($entry==='.'||$entry==='..'||!is_file($full))continue;
+          $zip->addFile($full,'foto/'.basename($entry));
+          $photoCount++;
+        }
+      }
+      $manifest="Backup OCP\nGenerato: ".date('Y-m-d H:i:s')."\nDatabase: $dbName\nFoto incluse: $photoCount\n\nTabelle:\n";
+      foreach($rowCounts as $table=>$count)$manifest.="- $table: $count righe\n";
+      $zip->addFromString('LEGGIMI.txt',$manifest);
+      $zip->close();
+      $size=(int)filesize($zipFile);
+      audit($pdo,$config,(int)$u['id'],'backup_scaricato','backup',null,['tabelle'=>count($rowCounts),'foto'=>$photoCount,'byte'=>$size]);
+      header('Content-Type: application/zip');
+      header('Content-Disposition: attachment; filename="backup-ocp-'.$stamp.'.zip"');
+      header('Content-Length: '.$size);
+      readfile($zipFile);
+      @unlink($dumpFile);@unlink($zipFile);
+      exit;
+    }catch(Throwable $e){
+      @unlink($dumpFile);@unlink($zipFile);
+      throw $e;
+    }
   }
   if($path==='/maintenance/map'&&$method==='GET'){
     role($u,['admin']);
@@ -930,7 +1470,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -947,7 +1487,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.8.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);

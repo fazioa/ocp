@@ -6,6 +6,7 @@ let me = null, map = null, pinLayer = null, userLayer = null, baseLayer = null, 
 let pins = new Map(), editMode = false, editTimer = null, shiftActive = false, gpsWatch = null, nativeGpsWatch = null, wakeLockSentinel = null, nativeGpsSequence = 0, pollTimer = null;
 let accessMap=null, accessLayer=null, accessPins=[], accessSelected=new Set(), accessUserId=null, hoverDeniedPinIds=null, hoverGuestId=null;
 let adminUsersCache=[], editUserId=null, passwordUserId=null, activeAdminTab='users';
+let currentInvestigation=null, investigationsCache=[], auditOffset=0, offlineSyncing=false;
 let mapSettings={breadcrumbs_enabled:true,breadcrumbs_count:100,breadcrumbs_min_distance_m:10,breadcrumbs_size:4,breadcrumbs_opacity:.65,show_direction:true,show_speed:true,stopped_threshold_kmh:2};
 let initialPinsLoaded=false, pinNotifications=[], ignoreNextNotifyPinIds=new Set(), reverseAddressCache=new Map(), currentShownPinId=null, searchMarker=null;
 const CORE_TELEGRAM_EVENTS=['login','turno_iniziato','pin_creato','pin_modificato','pin_spostato','commento_creato'];
@@ -16,11 +17,23 @@ const api = async (path, options={}) => {
   const headers = options.headers || {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (!(options.body instanceof FormData) && options.body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`${APP_CONFIG.apiBase}${path}`, {...options, headers});
+  let response;
+  try{
+    response = await fetch(`${APP_CONFIG.apiBase}${path}`, {...options, headers});
+  }catch(err){
+    const networkError=new Error('Connessione non disponibile');
+    networkError.network=true;
+    throw networkError;
+  }
   const data = await response.json().catch(()=>({error:'Risposta non valida dal server'}));
-  if (!response.ok) throw new Error((data.error || `Errore HTTP ${response.status}`) + (data.dettaglio ? ` — ${data.dettaglio}` : ''));
+  if (!response.ok){
+    const httpError=new Error((data.error || `Errore HTTP ${response.status}`) + (data.dettaglio ? ` — ${data.dettaglio}` : ''));
+    httpError.status=response.status;
+    throw httpError;
+  }
   return data;
 };
+const isQueueableError = err => !!err?.network || [502,503,504].includes(Number(err?.status));
 const coordValue = value => value === '' || value === null || value === undefined ? '' : Number(value).toFixed(6);
 const toast = msg => { const el=$('toast'); el.textContent=msg; el.style.display='block'; setTimeout(()=>el.style.display='none',3200); };
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -34,12 +47,13 @@ function setLoggedIn(on) {
   if(!on){location.replace('./');return;}
   $('appPanel').classList.remove('hidden');
   $('usersBtn').classList.toggle('hidden',me?.ruolo!=='admin');
+  $('investigationsBtn').classList.toggle('hidden',!canManagePins());
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.8.7';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.9';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.8.7'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.9'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -60,6 +74,7 @@ function initMap() {
   $('editModeBtn').classList.toggle('hidden',!canManagePins());
   $('newPinBtn').classList.toggle('hidden',!canCreatePin());
   $('usersBtn').classList.toggle('hidden',me?.ruolo!=='admin');
+  $('investigationsBtn').classList.toggle('hidden',!canManagePins());
 
   fillPinIconChoices();
   fillUserIconPicker();
@@ -94,6 +109,13 @@ const AUDIT_LABELS = {
   retention_automatica: 'Retention automatica',
   retention_cron: 'Retention cron',
   mappa_configurata: 'Impostazioni mappa',
+  indagine_creata: 'Indagine creata',
+  indagine_aperta: 'Indagine aperta',
+  indagine_rinominata: 'Indagine rinominata',
+  indagine_eliminata: 'Indagine eliminata',
+  report_esportato: 'Report esportato',
+  backup_scaricato: 'Backup scaricato',
+  pin_eliminato: 'Pin eliminato',
 };
 const auditActionLabel = a => AUDIT_LABELS[a] || a;
 function renderUserActions(u){
@@ -231,28 +253,43 @@ function formatAuditDetails(raw){
     return JSON.stringify(obj);
   }catch{return String(raw);}
 }
-async function loadAuditLogs(){
+async function loadAuditLogs(append=false){
   const list=$('auditLogList');
-  list.innerHTML='<li>Caricamento…</li>';
+  if(!append){auditOffset=0;list.innerHTML='<li>Caricamento…</li>';}
+  const moreBtn=$('auditMoreBtn');
+  if(moreBtn)moreBtn.disabled=true;
   try{
     const params=new URLSearchParams();
-    params.set('limit',$('auditLimit').value||'100');
+    const limit=Number($('auditLimit').value||100);
+    params.set('limit',String(limit));
+    params.set('offset',String(auditOffset));
     const action=$('auditActionFilter').value; if(action)params.set('azione',action);
     const uid=$('auditUserFilter').value; if(uid)params.set('user_id',uid);
     const q=$('auditSearch').value.trim(); if(q)params.set('q',q);
-    const r=await api(`/users/audit?${params.toString()}`);
+    const r=await api(`/maintenance/audit?${params.toString()}`);
     const sel=$('auditActionFilter'), cur=sel.value;
     sel.innerHTML='<option value="">Tutte le azioni</option>'+(r.actions||[]).map(a=>`<option value="${esc(a)}">${esc(auditActionLabel(a))} (${esc(a)})</option>`).join('');
     if([...sel.options].some(o=>o.value===cur))sel.value=cur;
     const items=r.items||[];
-    list.innerHTML=items.map(a=>{
+    const html=items.map(a=>{
       const actor=a.utente?esc(a.utente):(a.user_id?`Utente #${a.user_id}`:'Sistema / Utente eliminato');
       const target=a.tipo_oggetto?`${esc(a.tipo_oggetto)}${a.oggetto_id?` #${a.oggetto_id}`:''}`:'—';
       const details=formatAuditDetails(a.dettagli);
       const ipShort=a.ip_hash?`<span title="IP hash: ${esc(a.ip_hash)}">IP: ${esc(String(a.ip_hash).slice(0,10))}…</span>`:'';
       return `<li><div class="audit-row-head"><span class="audit-action-badge" title="${esc(a.azione)}">${esc(auditActionLabel(a.azione))}</span><span>${esc(displayDateTime(a.data))}</span></div><div class="audit-meta"><span><b>Utente:</b> ${actor}</span><span><b>Oggetto:</b> ${target}</span>${ipShort}</div>${details?`<div class="audit-details">${esc(details)}</div>`:''}</li>`;
-    }).join('')||'<li>Nessun evento corrispondente ai filtri.</li>';
-  }catch(err){list.innerHTML=`<li class="error">${esc(err.message)}</li>`;}
+    }).join('');
+    if(append&&items.length)list.insertAdjacentHTML('beforeend',html);
+    else if(!append)list.innerHTML=html||'<li>Nessun evento corrispondente ai filtri.</li>';
+    auditOffset+=items.length;
+    if(moreBtn){
+      moreBtn.classList.toggle('hidden',!r.has_more);
+      moreBtn.disabled=false;
+    }
+  }catch(err){
+    if(!append)list.innerHTML=`<li class="error">${esc(err.message)}</li>`;
+    else toast(err.message);
+    if(moreBtn)moreBtn.disabled=false;
+  }
 }
 function renderRetentionStats(settings, stats){
   const el=$('retentionStats'); if(!el)return;
@@ -428,16 +465,16 @@ function setAdminTab(tab){
   $('adminTabTelegram').classList.toggle('hidden',tab!=='telegram');
   $('adminTabMap').classList.toggle('hidden',tab!=='map');
   if(tab==='users')loadAdminUsers();
-  else if(tab==='audit')loadAuditLogs();
+  else if(tab==='audit')loadAuditLogs(false);
   else if(tab==='retention')loadRetention();
   else if(tab==='telegram')loadTelegramSettings();
   else if(tab==='map')loadMapSettings();
 }
 async function previewGuestPins(id){
-  try{const r=await api(`/users/${id}/pins`);if(hoverGuestId!==id)return;hoverDeniedPinIds=new Set((r.allowed||[]).map(Number));pinLayer.clearLayers();drawPins([...pins.values()]);}
+  try{const r=await api(`/users/${id}/pins`);if(hoverGuestId!==id)return;hoverDeniedPinIds=new Set((r.allowed||[]).map(Number));redrawPins();}
   catch(err){toast(err.message);}
 }
-function clearGuestPreview(){hoverGuestId=null;hoverDeniedPinIds=null;pinLayer.clearLayers();drawPins([...pins.values()]);}
+function clearGuestPreview(){hoverGuestId=null;hoverDeniedPinIds=null;redrawPins();}
 function initAccessMap(){
   if(accessMap)return;
   accessMap=L.map('accessMap').setView([43.55,10.31],12);
@@ -565,6 +602,173 @@ function focusSearchedLocation(item){
     });
   },20);
 }
+// --- Coda offline -----------------------------------------------------------
+// Posizioni, nuovi pin e commenti che falliscono per rete (o 502/503/504)
+// vengono accodati in localStorage e reinviati in ordine al ritorno online.
+// Gli errori HTTP 4xx non vengono accodati: al sync vengono scartati.
+const OFFLINE_QUEUE_KEY='ocp_offline_queue';
+function loadOfflineQueue(){
+  try{const q=JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY)||'[]');return Array.isArray(q)?q:[];}catch{return [];}
+}
+function saveOfflineQueue(queue){
+  try{localStorage.setItem(OFFLINE_QUEUE_KEY,JSON.stringify(queue));}catch{}
+  updateOfflineIndicator(queue);
+}
+function updateOfflineIndicator(queue=loadOfflineQueue()){
+  const el=$('offlineQueueStatus');if(!el)return;
+  el.classList.toggle('hidden',!queue.length);
+  el.textContent=queue.length?`Offline: ${queue.length} element${queue.length===1?'o':'i'} in coda`:'';
+}
+function enqueueOffline(type,path,payload){
+  let queue=loadOfflineQueue();
+  if(type==='position')queue=queue.filter(item=>item.type!=='position');
+  queue.push({type,path,payload,queued_at:new Date().toISOString()});
+  saveOfflineQueue(queue);
+}
+async function sendOrQueue(type,path,payload){
+  try{
+    return await api(path,{method:'POST',body:JSON.stringify(payload)});
+  }catch(err){
+    if(isQueueableError(err)){enqueueOffline(type,path,payload);return {queued:true};}
+    throw err;
+  }
+}
+async function syncOfflineQueue(){
+  if(offlineSyncing||!token)return;
+  let queue=loadOfflineQueue();
+  if(!queue.length){updateOfflineIndicator(queue);return;}
+  offlineSyncing=true;
+  let synced=0,discarded=0,pinSynced=false;
+  try{
+    while(queue.length){
+      const item=queue[0];
+      try{
+        const res=await api(item.path,{method:'POST',body:JSON.stringify(item.payload)});
+        if(item.type==='pin'){pinSynced=true;if(res?.id)ignoreNextNotifyPinIds.add(Number(res.id));}
+        queue.shift();synced++;
+      }catch(err){
+        if(isQueueableError(err))break;
+        // 4xx (es. turno terminato per una posizione, pin eliminato per un
+        // commento): l'elemento non potra' mai riuscire, si scarta.
+        queue.shift();discarded++;
+      }
+      saveOfflineQueue(queue);
+    }
+  }finally{
+    offlineSyncing=false;
+    saveOfflineQueue(queue);
+  }
+  if(synced)toast(`Sincronizzati ${synced} elementi offline${discarded?`, ${discarded} scartati`:''}`);
+  else if(discarded)toast(`${discarded} elementi offline scartati (non piu' validi)`);
+  if(pinSynced)await refresh();
+}
+// --- Download autenticato (export, backup) ----------------------------------
+async function downloadFile(path,fallbackName){
+  let response;
+  try{
+    response=await fetch(`${APP_CONFIG.apiBase}${path}`,{headers:token?{Authorization:`Bearer ${token}`}:{}});
+  }catch{throw new Error('Connessione non disponibile');}
+  if(!response.ok){
+    const data=await response.json().catch(()=>({}));
+    throw new Error((data.error||`Errore HTTP ${response.status}`)+(data.dettaglio?` — ${data.dettaglio}`:''));
+  }
+  const disposition=response.headers.get('Content-Disposition')||'';
+  const match=disposition.match(/filename="?([^";]+)"?/);
+  const blob=await response.blob();
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download=match?match[1]:fallbackName;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+// --- Indagini ----------------------------------------------------------------
+function renderCurrentInvestigation(){
+  const chip=$('currentInvestigation');if(!chip)return;
+  chip.classList.toggle('hidden',!currentInvestigation);
+  chip.textContent=currentInvestigation?currentInvestigation.nome:'';
+}
+async function loadInvestigations(){
+  const r=await api('/investigations');
+  investigationsCache=r.items||[];
+  currentInvestigation=r.current||null;
+  renderCurrentInvestigation();
+  return r;
+}
+function renderInvestigationsList(){
+  const list=$('investigationsList');
+  list.innerHTML=investigationsCache.map(inv=>{
+    const isCurrent=currentInvestigation&&Number(inv.id)===Number(currentInvestigation.id);
+    return `<li><div class="investigation-info"><b>${esc(inv.nome)}</b>${isCurrent?'<span class="badge badge-current">Corrente</span>':''}<small>${Number(inv.pin_count||0)} pin</small></div><div class="investigation-actions">${isCurrent?'':`<button type="button" class="secondary" data-open-investigation="${inv.id}">Apri</button>`}<button type="button" class="secondary" data-rename-investigation="${inv.id}">Rinomina</button><button type="button" class="danger" data-delete-investigation="${inv.id}">Elimina</button></div></li>`;
+  }).join('')||'<li>Nessuna indagine: creane una qui sopra.</li>';
+  list.querySelectorAll('[data-open-investigation]').forEach(b=>b.addEventListener('click',()=>openInvestigation(Number(b.dataset.openInvestigation))));
+  list.querySelectorAll('[data-rename-investigation]').forEach(b=>b.addEventListener('click',()=>renameInvestigation(Number(b.dataset.renameInvestigation))));
+  list.querySelectorAll('[data-delete-investigation]').forEach(b=>b.addEventListener('click',()=>deleteInvestigation(Number(b.dataset.deleteInvestigation))));
+}
+async function refreshInvestigationsDialog(){
+  $('investigationsMessage').textContent='';
+  try{await loadInvestigations();renderInvestigationsList();}
+  catch(err){$('investigationsMessage').textContent=err.message;}
+}
+async function afterInvestigationChange(message){
+  // I pin della nuova indagine non devono generare notifiche "nuovo pin".
+  initialPinsLoaded=false;
+  await loadInvestigations();
+  renderInvestigationsList();
+  await refresh();
+  if(message)toast(message);
+}
+async function openInvestigation(id){
+  try{
+    await api(`/investigations/${id}/open`,{method:'POST'});
+    await afterInvestigationChange('Indagine aperta');
+  }catch(err){$('investigationsMessage').textContent=err.message;}
+}
+async function renameInvestigation(id){
+  const inv=investigationsCache.find(i=>Number(i.id)===id);
+  const name=window.prompt('Nuovo nome dell\'indagine:',inv?inv.nome:'');
+  if(name===null)return;
+  if(!name.trim()){$('investigationsMessage').textContent='Nome indagine non valido';return;}
+  try{
+    await api(`/investigations/${id}`,{method:'PUT',body:JSON.stringify({nome:name.trim()})});
+    await loadInvestigations();renderInvestigationsList();
+    toast('Indagine rinominata');
+  }catch(err){$('investigationsMessage').textContent=err.message;}
+}
+async function deleteInvestigation(id){
+  const inv=investigationsCache.find(i=>Number(i.id)===id);
+  const pinCount=Number(inv?.pin_count||0);
+  if(!window.confirm(`Eliminare definitivamente l'indagine "${inv?inv.nome:id}"?\n\nVerranno cancellati anche tutti i suoi ${pinCount} pin, con commenti, fotografie e storico. L'operazione non è reversibile.`))return;
+  try{
+    const r=await api(`/investigations/${id}`,{method:'DELETE'});
+    await afterInvestigationChange(`Indagine eliminata (${Number(r.pin_eliminati||0)} pin cancellati)`);
+  }catch(err){$('investigationsMessage').textContent=err.message;}
+}
+// --- Filtri pin ---------------------------------------------------------------
+function filteredPins(){
+  const q=$('pinFilterSearch').value.trim().toLocaleLowerCase('it');
+  const state=$('pinFilterState').value;
+  const icon=$('pinFilterIcon').value;
+  return [...pins.values()].filter(p=>{
+    if(state&&p.stato!==state)return false;
+    if(icon&&(p.icona||'pin')!==icon)return false;
+    if(q&&!`${p.titolo} ${p.descrizione||''}`.toLocaleLowerCase('it').includes(q))return false;
+    return true;
+  });
+}
+function redrawPins(){
+  if(!pinLayer)return;
+  const visible=filteredPins();
+  pinLayer.clearLayers();
+  drawPins(visible);
+  $('pinFilterCount').textContent=`${visible.length} di ${pins.size} pin`;
+}
+function syncPinFilterIcons(items){
+  const sel=$('pinFilterIcon');if(!sel)return;
+  const current=sel.value;
+  const present=[...new Set(items.map(p=>p.icona||'pin'))];
+  sel.innerHTML='<option value="">Tutte le icone</option>'+present.map(id=>{const info=iconInfo(id);return `<option value="${esc(id)}">${esc(info.glyph)} ${esc(info.label)}</option>`;}).join('');
+  if(present.includes(current))sel.value=current;
+}
 function drawPins(items) {
   for(const p of items) {
     pins.set(Number(p.id),p);
@@ -583,10 +787,20 @@ function drawPins(items) {
 }
 async function refresh() {
   try {
-    const [pr,ur,gr]=await Promise.all([api('/pins'),me?.ruolo==='ospite'?Promise.resolve({items:[]}):api('/positions'),me?.ruolo==='admin'?api('/users'):Promise.resolve({items:[]})]);
+    if(loadOfflineQueue().length&&navigator.onLine)await syncOfflineQueue();
+    const previousInvestigationId=currentInvestigation?.id??null;
+    const [pr,ur,gr,ir]=await Promise.all([api('/pins'),me?.ruolo==='ospite'?Promise.resolve({items:[]}):api('/positions'),me?.ruolo==='admin'?api('/users'):Promise.resolve({items:[]}),api('/investigations').catch(()=>null)]);
+    if(ir){
+      investigationsCache=ir.items||[];
+      currentInvestigation=ir.current||null;
+      renderCurrentInvestigation();
+      if(previousInvestigationId!==null&&Number(previousInvestigationId)!==Number(currentInvestigation?.id??-1))initialPinsLoaded=false;
+    }
     const items=pr.items || [];
     detectPinChanges(items);
-    pinLayer.clearLayers(); pins.clear(); drawPins(items);
+    pins.clear(); items.forEach(item=>pins.set(Number(item.id),item));
+    syncPinFilterIcons(items);
+    redrawPins();
     if(ur.map_settings)mapSettings={...mapSettings,...ur.map_settings};
     drawUsers(ur.items || []);
     drawGuestMapUsers(gr.items||[]);
@@ -660,7 +874,7 @@ function startPolling(){stopPolling();pollTimer=setInterval(refresh,APP_CONFIG.p
 function stopPolling(){if(pollTimer)clearInterval(pollTimer);pollTimer=null;}
 function setEditMode(on) {
   editMode=on; $('editBanner').classList.toggle('hidden',!on); $('editModeBtn').textContent=on?'Esci da modifica':'Modalità modifica';
-  pinLayer.clearLayers(); drawPins([...pins.values()]);
+  redrawPins();
   if(editTimer)clearTimeout(editTimer);
   if(on) editTimer=setTimeout(()=>{setEditMode(false);toast('Modalità modifica terminata per inattività');},5*60*1000);
 }
@@ -686,7 +900,13 @@ async function savePin(e) {
   const lat=parseCoord($('pinLat').value),lng=parseCoord($('pinLng').value);
   if(!Number.isFinite(lat)||!Number.isFinite(lng)){toast('Coordinate non valide');return;}
   const body={titolo:$('pinName').value,descrizione:$('pinDescription').value,lat,lng,stato:$('pinState').value,icona:$('pinIcon').value,colore:$('pinColor').value};
-  try { const res=await api(id?`/pins/${id}`:'/pins',{method:id?'PUT':'POST',body:JSON.stringify(body)}); if(!id && res?.id)ignoreNextNotifyPinIds.add(Number(res.id)); $('editDialog').close();await refresh();toast('Pin salvato'); }
+  try {
+    const res=id?await api(`/pins/${id}`,{method:'PUT',body:JSON.stringify(body)}):await sendOrQueue('pin','/pins',body);
+    if(!id && res?.id)ignoreNextNotifyPinIds.add(Number(res.id));
+    $('editDialog').close();
+    if(res?.queued){toast('Offline: pin in coda, verrà salvato al ritorno della connessione');return;}
+    await refresh();toast('Pin salvato');
+  }
   catch(err){if(id)ignoreNextNotifyPinIds.delete(Number(id));toast(err.message);}
 }
 
@@ -728,7 +948,7 @@ async function showPin(id) {
         .catch(()=>{const img=$(`photo-${ph.id}`);if(img)img.alt='Impossibile caricare la foto';});
     }
     $('editCurrentPin')?.addEventListener('click',()=>{ $('pinDialog').close();openPinForm(p);});
-    $('commentForm')?.addEventListener('submit',async e=>{e.preventDefault();try{await api(`/pins/${id}/comments`,{method:'POST',body:JSON.stringify({testo:$('commentText').value})});await showPin(id);}catch(err){toast(err.message);}});
+    $('commentForm')?.addEventListener('submit',async e=>{e.preventDefault();try{const res=await sendOrQueue('comment',`/pins/${id}/comments`,{testo:$('commentText').value});if(res?.queued){$('commentText').value='';toast('Offline: commento in coda, verrà inviato al ritorno della connessione');}else await showPin(id);}catch(err){toast(err.message);}});
     $('photoForm')?.addEventListener('submit',async e=>{e.preventDefault();const fd=new FormData();fd.append('photo',$('photoFile').files[0]);fd.append('didascalia',$('photoCaption').value);fd.append('scattata_il',$('captureDate').value);try{await api(`/pins/${id}/photos`,{method:'POST',body:fd});await showPin(id);toast('Foto caricata');}catch(err){toast(err.message);}});
     const dest=`${p.lat},${p.lng}`;
     $('navGoogle').onclick=()=>location.href=`https://www.google.com/maps/dir/?api=1&destination=${dest}`;
@@ -756,7 +976,7 @@ function startGps() {
     },async(location,error)=>{
       if(error){console.warn('Background GPS',error);return;}
       if(!location)return;
-      try{await api('/position',{method:'POST',body:JSON.stringify({lat:location.latitude,lng:location.longitude,precisione:location.accuracy,velocita_ms:Number.isFinite(location.speed)?location.speed:null,direzione_gradi:Number.isFinite(location.bearing)?location.bearing:(Number.isFinite(location.heading)?location.heading:null)})});}
+      try{await sendOrQueue('position','/position',{lat:location.latitude,lng:location.longitude,precisione:location.accuracy,velocita_ms:Number.isFinite(location.speed)?location.speed:null,direzione_gradi:Number.isFinite(location.bearing)?location.bearing:(Number.isFinite(location.heading)?location.heading:null)});}
       catch(err){console.warn(err);}
     })).then(id=>{if(sequence!==nativeGpsSequence||!shiftActive){window.ObsBackgroundGeolocation.removeWatcher({id});return;}nativeGpsWatch=id;})
       .catch(err=>{nativeGpsWatch=null;toast(`GPS in background: ${err.message}`);});
@@ -765,7 +985,7 @@ function startGps() {
   if(!navigator.geolocation){toast('Geolocalizzazione non supportata');return;}
   if(gpsWatch!==null)return;
   gpsWatch=navigator.geolocation.watchPosition(async pos=>{
-    try{await api('/position',{method:'POST',body:JSON.stringify({lat:pos.coords.latitude,lng:pos.coords.longitude,precisione:pos.coords.accuracy,velocita_ms:Number.isFinite(pos.coords.speed)?pos.coords.speed:null,direzione_gradi:Number.isFinite(pos.coords.heading)?pos.coords.heading:null})});}
+    try{await sendOrQueue('position','/position',{lat:pos.coords.latitude,lng:pos.coords.longitude,precisione:pos.coords.accuracy,velocita_ms:Number.isFinite(pos.coords.speed)?pos.coords.speed:null,direzione_gradi:Number.isFinite(pos.coords.heading)?pos.coords.heading:null});}
     catch(err){console.warn(err);}
   },err=>toast(`GPS: ${err.message}`),{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
   acquireWakeLock();
@@ -829,11 +1049,18 @@ $('generatePasswordBtn').addEventListener('click',()=>{
   inp.type='text';
   $('toggleResetPasswordBtn').textContent='Nascondi';
 });
-$('auditRefreshBtn').addEventListener('click',loadAuditLogs);
-$('auditActionFilter').addEventListener('change',loadAuditLogs);
-$('auditUserFilter').addEventListener('change',loadAuditLogs);
-$('auditLimit').addEventListener('change',loadAuditLogs);
-$('auditSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadAuditLogs();}});
+$('auditRefreshBtn').addEventListener('click',()=>loadAuditLogs(false));
+$('auditActionFilter').addEventListener('change',()=>loadAuditLogs(false));
+$('auditUserFilter').addEventListener('change',()=>loadAuditLogs(false));
+$('auditLimit').addEventListener('change',()=>loadAuditLogs(false));
+$('auditSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadAuditLogs(false);}});
+$('auditMoreBtn').addEventListener('click',()=>loadAuditLogs(true));
+$('backupBtn').addEventListener('click',async()=>{
+  const btn=$('backupBtn');btn.disabled=true;$('backupMessage').textContent='';
+  try{await downloadFile('/maintenance/backup','backup-ocp.zip');toast('Backup scaricato');}
+  catch(err){$('backupMessage').textContent=err.message;}
+  finally{btn.disabled=false;}
+});
 $('retentionForm').addEventListener('submit',saveRetention);
 $('mapSettingsForm').addEventListener('submit',saveMapSettings);
 const diagBtn=$('diagnosticsBtn'); if(diagBtn)diagBtn.addEventListener('click',async()=>{const out=$('diagnosticsOutput');out.textContent='Caricamento…';try{const r=await api('/maintenance/diagnostics');out.textContent=JSON.stringify(r.diagnostics,null,2);}catch(err){out.textContent=err.message;}});
@@ -871,10 +1098,29 @@ $('shiftBtn').addEventListener('click',()=>shiftActive?shiftEnd():shiftStart());
 $('layerBtn').addEventListener('click',()=>{if(!satelliteLayer)return;if(map.hasLayer(baseLayer)){map.removeLayer(baseLayer);satelliteLayer.addTo(map);$('layerBtn').textContent='Strada';}else{map.removeLayer(satelliteLayer);baseLayer.addTo(map);$('layerBtn').textContent='Satellite';}});
 document.addEventListener('pointerdown',touchEditTimer);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&shiftActive&&me?.ruolo!=='ospite'&&!window.Capacitor?.isNativePlatform?.()){if(gpsWatch===null)startGps();acquireWakeLock();}});
+$('investigationsBtn').addEventListener('click',async()=>{$('investigationsDialog').showModal();await refreshInvestigationsDialog();});
+$('newInvestigationForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const name=$('newInvestigationName').value.trim();
+  if(!name)return;
+  try{
+    await api('/investigations',{method:'POST',body:JSON.stringify({nome:name})});
+    $('newInvestigationName').value='';
+    await afterInvestigationChange(`Indagine "${name}" aperta`);
+  }catch(err){$('investigationsMessage').textContent=err.message;}
+});
+$('exportCsvBtn').addEventListener('click',async()=>{try{await downloadFile('/export/report?format=csv','report.csv');toast('Report CSV scaricato');}catch(err){$('investigationsMessage').textContent=err.message;}});
+$('exportPdfBtn').addEventListener('click',async()=>{try{await downloadFile('/export/report?format=pdf','report.pdf');toast('Report PDF scaricato');}catch(err){$('investigationsMessage').textContent=err.message;}});
+$('pinFilterSearch').addEventListener('input',redrawPins);
+$('pinFilterState').addEventListener('change',redrawPins);
+$('pinFilterIcon').addEventListener('change',redrawPins);
+$('pinFilterReset').addEventListener('click',()=>{$('pinFilterSearch').value='';$('pinFilterState').value='';$('pinFilterIcon').value='';redrawPins();});
+window.addEventListener('online',()=>{syncOfflineQueue();});
+updateOfflineIndicator();
 if('serviceWorker' in navigator) navigator.serviceWorker.register(APP_CONFIG.serviceWorkerUrl).catch(()=>{});
 (async()=>{
   if(!token){location.replace('./');return;}
-  try{const r=await api('/me');me=r.user;setLoggedIn(true);initMap();const sh=await api('/shift/status');shiftActive=!!sh.active;$('shiftBtn').textContent=shiftActive?'Fine servizio':'Inizio servizio';if(shiftActive)startGps();await refresh();startPolling();}
+  try{const r=await api('/me');me=r.user;setLoggedIn(true);initMap();const sh=await api('/shift/status');shiftActive=!!sh.active;$('shiftBtn').textContent=shiftActive?'Fine servizio':'Inizio servizio';if(shiftActive)startGps();await syncOfflineQueue();await refresh();startPolling();}
   catch{token='';sessionStorage.removeItem('obs_token');location.replace('./');}
 })();
 })();

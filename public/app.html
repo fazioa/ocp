@@ -18,7 +18,7 @@
   <div class="splash-card">
     <img src="./assets/logo.png" alt="Logo OCP" class="splash-logo" width="112" height="112">
     <strong class="splash-title">OCP</strong>
-    <span id="splashVersionText" class="splash-meta">Versione 1.8.7</span>
+    <span id="splashVersionText" class="splash-meta">Versione 1.9</span>
   </div>
 </div>
 <header class="topbar">
@@ -27,10 +27,12 @@
     <strong>OCP</strong>
   </span>
   <span id="who"></span>
+  <span id="currentInvestigation" class="investigation-chip hidden" title="Indagine corrente"></span>
   <div class="main-menu-wrap">
     <button id="mainMenuBtn" class="secondary main-menu-btn" type="button" aria-label="Apri menu" aria-haspopup="true" aria-expanded="false"><span class="hamburger" aria-hidden="true"><span></span><span></span><span></span></span><span id="notifBadge" class="notif-badge menu-badge hidden">0</span></button>
     <nav id="mainMenu" class="main-menu hidden" aria-label="Menu principale">
       <button id="profileBtn" class="main-menu-item" type="button">Parametri utente <span id="notifBadgeMenu" class="notif-badge hidden">0</span></button>
+      <button id="investigationsBtn" class="main-menu-item hidden" type="button">Indagini</button>
       <button id="usersBtn" class="main-menu-item hidden" type="button">Gestione utenti</button>
       <button id="infoBtn" class="main-menu-item" type="button">Info</button>
       <button id="logoutBtn" class="main-menu-item" type="button">Esci</button>
@@ -49,12 +51,31 @@
       <button type="submit" class="secondary">Cerca</button>
     </form>
     <span id="status" aria-live="polite"></span>
+    <span id="offlineQueueStatus" class="offline-queue hidden" role="status"></span>
   </div>
   <ul id="mapAddressResults" class="address-results hidden" aria-live="polite"></ul>
   <div id="editBanner" class="edit-banner hidden">MODALITÀ MODIFICA ATTIVA – i pin sono trascinabili. Uscita automatica dopo 5 minuti.</div>
   <div class="map-layout">
     <div id="map" aria-label="Mappa"></div>
     <aside id="peoplePanel" class="people-panel" aria-label="Operatori in servizio">
+      <section class="pin-filter-section" aria-label="Filtri pin">
+        <h2>Pin</h2>
+        <input id="pinFilterSearch" type="search" placeholder="Cerca titolo o descrizione…" aria-label="Cerca nei pin">
+        <div class="pin-filter-row">
+          <select id="pinFilterState" aria-label="Filtra per stato">
+            <option value="">Tutti gli stati</option>
+            <option value="attivo">Attivi</option>
+            <option value="chiuso">Chiusi</option>
+          </select>
+          <select id="pinFilterIcon" aria-label="Filtra per icona">
+            <option value="">Tutte le icone</option>
+          </select>
+        </div>
+        <div class="pin-filter-row pin-filter-meta">
+          <span id="pinFilterCount" aria-live="polite"></span>
+          <button type="button" id="pinFilterReset" class="secondary">Azzera</button>
+        </div>
+      </section>
       <h2>Utenti in servizio</h2>
       <ul id="userList" class="user-list"><li class="user-empty">Nessun operatore in servizio</li></ul>
       <section id="guestMapSection" class="guest-map-section hidden"><h2>Ospiti</h2><ul id="guestMapList" class="user-list"></ul></section>
@@ -117,16 +138,32 @@
   <div class="info-card">
     <img src="./assets/logo.png" alt="Logo OCP" width="96" height="96">
     <h3>OCP – Mappa ed Obbiettivi</h3>
-    <p><b>Versione:</b> <span id="infoVersion">1.8.7</span></p>
+    <p><b>Versione:</b> <span id="infoVersion">1.9</span></p>
     <p><b>Autore:</b> <span id="infoAuthor">xorse.it</span></p>
     <p class="hint">PWA per servizi operativi sul campo con backend PHP e mappa Leaflet.</p>
+  </div>
+</dialog>
+<dialog id="investigationsDialog" class="investigations-dialog">
+  <form method="dialog" class="dialog-head"><h2>Indagini</h2><button class="close" aria-label="Chiudi">×</button></form>
+  <p class="hint">L'indagine corrente è quella mostrata sulla mappa: i nuovi pin vengono salvati lì. Aprendo una nuova indagine, la mappa passa a quella.</p>
+  <form id="newInvestigationForm" class="inline-search">
+    <input id="newInvestigationName" maxlength="120" placeholder="Nome nuova indagine" aria-label="Nome nuova indagine" required>
+    <button type="submit">Nuova indagine</button>
+  </form>
+  <p id="investigationsMessage" class="error" role="status"></p>
+  <ul id="investigationsList" class="investigations-list"><li>Caricamento…</li></ul>
+  <h3>Report indagine corrente</h3>
+  <p class="hint">Esporta pin, commenti e foto (senza percorsi) dell'indagine corrente.</p>
+  <div class="actions compact-actions">
+    <button type="button" id="exportCsvBtn" class="secondary">Esporta CSV</button>
+    <button type="button" id="exportPdfBtn" class="secondary">Esporta PDF</button>
   </div>
 </dialog>
 <dialog id="usersDialog" class="users-dialog">
   <form method="dialog" class="dialog-head"><h2>Amministrazione</h2><button class="close" aria-label="Chiudi">×</button></form>
   <div class="admin-tabs" role="tablist" aria-label="Sezioni amministrazione">
     <button type="button" class="admin-tab active" data-admin-tab="users" role="tab" aria-selected="true">Utenti</button>
-    <button type="button" class="admin-tab" data-admin-tab="audit" role="tab" aria-selected="false">Registro audit</button>
+    <button type="button" class="admin-tab" data-admin-tab="audit" role="tab" aria-selected="false">Audit e backup</button>
     <button type="button" class="admin-tab" data-admin-tab="retention" role="tab" aria-selected="false">Retention</button>
     <button type="button" class="admin-tab" data-admin-tab="telegram" role="tab" aria-selected="false">Bot Telegram</button>
     <button type="button" class="admin-tab" data-admin-tab="map" role="tab" aria-selected="false">Mappa</button>
@@ -153,10 +190,15 @@
       <select id="auditActionFilter" aria-label="Filtra per azione"><option value="">Tutte le azioni</option></select>
       <select id="auditUserFilter" aria-label="Filtra per utente"><option value="">Tutti gli utenti</option></select>
       <input id="auditSearch" type="search" placeholder="Cerca nei dettagli o oggetto…" aria-label="Cerca nel registro audit">
-      <select id="auditLimit" aria-label="Numero massimo righe"><option value="50">50 righe</option><option value="100" selected>100 righe</option><option value="200">200 righe</option></select>
+      <select id="auditLimit" aria-label="Numero massimo righe"><option value="50">50 righe</option><option value="100" selected>100 righe</option><option value="200">200 righe</option><option value="500">500 righe</option></select>
       <button type="button" id="auditRefreshBtn" class="secondary">Aggiorna</button>
     </div>
     <ul id="auditLogList" class="audit-log-list"><li>Seleziona per caricare…</li></ul>
+    <div class="actions compact-actions"><button type="button" id="auditMoreBtn" class="secondary hidden">Carica altri</button></div>
+    <h3>Backup completo</h3>
+    <p class="hint">Scarica un archivio ZIP con il dump SQL di tutto il database e le fotografie dei pin. Conservalo in un luogo sicuro: contiene dati operativi e personali.</p>
+    <div class="actions compact-actions"><button type="button" id="backupBtn">Scarica backup completo</button></div>
+    <p id="backupMessage" class="error" role="status"></p>
   </section>
   <section id="adminTabRetention" class="admin-tab-panel hidden">
     <p id="retentionSchemaWarning" class="error hidden"></p>

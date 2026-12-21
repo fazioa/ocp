@@ -132,3 +132,24 @@ button.danger{background:#b91c1c;color:#fff}
 @media(max-width:768px){
   .main-menu-item .notif-badge{display:none}
 }
+
+/* Indagini, filtri pin, coda offline (1.9) */
+.investigation-chip{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:3px 10px;font-size:13px;font-weight:650;max-width:38vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.investigation-chip::before{content:"Indagine:";font-weight:500;opacity:.85}
+.offline-queue{display:inline-flex;align-items:center;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:650}
+.pin-filter-section{border-bottom:1px solid #e2e8f0;margin-bottom:12px;padding-bottom:12px}
+.pin-filter-section input[type="search"]{margin-top:0;padding:8px 10px}
+.pin-filter-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.pin-filter-row select{margin-top:0;padding:8px}
+.pin-filter-meta{display:flex;align-items:center;justify-content:space-between}
+.pin-filter-meta button{padding:6px 12px;font-size:13px}
+#pinFilterCount{font-size:13px;color:#475569;font-weight:600}
+.investigations-dialog{width:min(640px,96vw)}
+.investigations-list{list-style:none;padding:0;margin:12px 0;max-height:46dvh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}
+.investigations-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid #e2e8f0}
+.investigations-list li:last-child{border-bottom:0}
+.investigation-info{min-width:180px;flex:1 1 200px}
+.investigation-info small{display:block;color:#64748b;margin-top:2px}
+.investigation-actions{display:flex;gap:6px;flex-wrap:wrap}
+.investigation-actions button{padding:7px 10px;font-size:13px}
+.badge-current{background:#dbeafe;color:#1e40af}

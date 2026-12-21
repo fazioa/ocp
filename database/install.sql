@@ -42,6 +42,12 @@ CREATE TABLE audit_logs (
  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE investigations (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ nome VARCHAR(120) NOT NULL,
+ creato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE pins (
  id INT AUTO_INCREMENT PRIMARY KEY,
  titolo VARCHAR(120) NOT NULL,
@@ -51,10 +57,13 @@ CREATE TABLE pins (
  stato ENUM('attivo','chiuso') NOT NULL DEFAULT 'attivo',
  icona VARCHAR(32) NOT NULL DEFAULT 'pin',
  colore CHAR(7) NOT NULL DEFAULT '#dc2626',
+ investigation_id INT NULL,
  creato_da INT NULL,
  creato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  modificato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
  INDEX(modificato_il),
+ INDEX(investigation_id),
+ CONSTRAINT fk_pins_investigation FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE,
  CONSTRAINT fk_pins_creato_da FOREIGN KEY (creato_da) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -139,3 +148,8 @@ CREATE TABLE app_settings (
  valore TEXT NULL,
  aggiornato_il DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO investigations (nome) VALUES ('Wingless');
+INSERT INTO app_settings (chiave, valore) VALUES ('investigations_initialized', '1');
+INSERT INTO app_settings (chiave, valore)
+  SELECT 'current_investigation_id', CAST(MIN(id) AS CHAR) FROM investigations;
