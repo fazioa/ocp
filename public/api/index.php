@@ -550,28 +550,72 @@ function pdfText(string $s): string {
   }
   return $out;
 }
-function buildReportPdf(array $current,array $pins,array $comments,array $photos): string {
-  // PDF minimale scritto a mano (nessuna libreria): A4, Helvetica/Helvetica-Bold,
-  // testo WinAnsi, piu' pagine. Solo testo: niente percorsi, niente immagini.
-  $lines=[]; // [testo, dimensione, grassetto, spazioExtraPrima]
-  $add=function(string $text,int $size=10,bool $bold=false,int $spaceBefore=0) use(&$lines): void {
-    $maxChars=max(20,(int)floor(495/($size*0.52)));
+function pdfPhotoImage(string $path): ?array {
+  // Restituisce [jpegBytes, larghezzaPx, altezzaPx] ridimensionando a max
+  // 900 px di lato lungo (qualita' 82) per non appesantire il report.
+  if(!is_file($path))return null;
+  $info=@getimagesize($path);
+  if($info===false)return null;
+  $mime=$info['mime']??'';
+  if(function_exists('imagecreatefromstring')){
+    $raw=@file_get_contents($path);
+    $im=$raw!==false?@imagecreatefromstring($raw):false;
+    if($im!==false){
+      if($mime==='image/jpeg'&&function_exists('exif_read_data')){
+        $exif=@exif_read_data($path);
+        $orientation=(int)($exif['Orientation']??1);
+        if($orientation===3)$im=imagerotate($im,180,0);
+        elseif($orientation===6)$im=imagerotate($im,-90,0);
+        elseif($orientation===8)$im=imagerotate($im,90,0);
+      }
+      $w=imagesx($im);$h=imagesy($im);
+      $scale=min(1.0,900/max($w,$h));
+      if($scale<1.0){
+        $nw=max(1,(int)round($w*$scale));$nh=max(1,(int)round($h*$scale));
+        $resized=imagecreatetruecolor($nw,$nh);
+        imagefill($resized,0,0,imagecolorallocate($resized,255,255,255));
+        imagecopyresampled($resized,$im,0,0,0,0,$nw,$nh,$w,$h);
+        imagedestroy($im);$im=$resized;$w=$nw;$h=$nh;
+      }
+      ob_start();imagejpeg($im,null,82);$bytes=(string)ob_get_clean();
+      imagedestroy($im);
+      if($bytes!=='')return [$bytes,$w,$h];
+    }
+  }
+  if($mime==='image/jpeg'){
+    $bytes=@file_get_contents($path);
+    if($bytes!==false&&$bytes!=='')return [$bytes,(int)$info[0],(int)$info[1]];
+  }
+  return null;
+}
+function buildReportPdf(array $current,array $pins,array $comments,array $photos,string $photoStorage=''): string {
+  // PDF minimale scritto a mano (nessuna libreria): A4 verticale, Helvetica,
+  // testo WinAnsi, piu' pagine. Fotografie incorporate ridimensionate in
+  // riquadri circa 9,4x14,2 cm (proporzione 10x15), due per riga, con
+  // didascalia sotto ciascuna. Niente percorsi.
+  $margin=24.0;$usable=595.0-2*$margin;
+  $photoGap=12.0;
+  $boxW=($usable-$photoGap)/2;$boxH=$boxW*1.5; // circa 9,4 x 14,2 cm
+  $captionH=30.0;$rowH=$boxH+$captionH+10.0;
+  $blocks=[]; // ['text',testo,dimensione,grassetto,spazioPrima] | ['photos',[foto,foto]]
+  $add=function(string $text,int $size=10,bool $bold=false,int $spaceBefore=0) use(&$blocks,$usable): void {
+    $maxChars=max(20,(int)floor($usable/($size*0.52)));
     foreach(preg_split('/\r\n|\r|\n/',$text) as $paragraph){
       $paragraph=trim($paragraph);
-      if($paragraph===''){$lines[]=['',$size,$bold,$spaceBefore];$spaceBefore=0;continue;}
+      if($paragraph===''){$blocks[]=['text','',$size,$bold,$spaceBefore];$spaceBefore=0;continue;}
       $currentLine='';
       foreach(preg_split('/\s+/u',$paragraph) as $word){
         while(mb_strlen($word)>$maxChars){
-          if($currentLine!==''){$lines[] =[$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;$currentLine='';}
-          $lines[]=[mb_substr($word,0,$maxChars),$size,$bold,$spaceBefore];$spaceBefore=0;
+          if($currentLine!==''){$blocks[]=['text',$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;$currentLine='';}
+          $blocks[]=['text',mb_substr($word,0,$maxChars),$size,$bold,$spaceBefore];$spaceBefore=0;
           $word=mb_substr($word,$maxChars);
         }
         $candidate=$currentLine===''?$word:$currentLine.' '.$word;
         if(mb_strlen($candidate)>$maxChars&&$currentLine!==''){
-          $lines[] =[$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;$currentLine=$word;
+          $blocks[]=['text',$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;$currentLine=$word;
         }else $currentLine=$candidate;
       }
-      if($currentLine!==''){$lines[] =[$currentLine,$size,$bold,$spaceBefore];$spaceBefore=0;}
+      if($currentLine!=='')$blocks[]=['text',$currentLine,$size,$bold,$spaceBefore];
     }
   };
   $fmtDate=static function(mixed $v): string {
@@ -594,31 +638,78 @@ function buildReportPdf(array $current,array $pins,array $comments,array $photos
     $pinPhotos=$photos[(int)$p['id']]??[];
     $add('Foto ('.count($pinPhotos).'):',11,true,6);
     if(!$pinPhotos)$add('  Nessuna foto.');
-    foreach($pinPhotos as $ph){
-      $caption=trim((string)($ph['didascalia']??''));
-      $add('  - #'.$ph['id'].' '.basename((string)($ph['file']??'')).($caption!==''?' - '.$caption:'').' - Caricata: '.$fmtDate($ph['data']).' da '.($ph['caricata_da_nome']??'-').' - Scattata: '.$fmtDate($ph['scattata_il']??null));
+    foreach(array_chunk($pinPhotos,2) as $pair)$blocks[]=['photos',$pair];
+  }
+  // Impaginazione: ogni pagina e' una lista di elementi con y gia' calcolata.
+  $pages=[];$page=[];$y=812.0;
+  foreach($blocks as $block){
+    if($block[0]==='text'){
+      [, $text,$size,$bold,$spaceBefore]=$block;
+      $height=$size+4+$spaceBefore;
+      if($y-$height<36&&$page){$pages[]=$page;$page=[];$y=812.0;}
+      $y-=$height;
+      $page[]=['text',$text,$size,$bold,$y];
+    }else{
+      if($y-$rowH<36&&$page){$pages[]=$page;$page=[];$y=812.0;}
+      $y-=$rowH;
+      $page[]=['photos',$block[1],$y+$captionH+10.0]; // y del bordo inferiore riquadro
     }
   }
-  $pages=[];$pageLines=[];$y=792.0;
-  foreach($lines as [$text,$size,$bold,$spaceBefore]){
-    $height=$size+4+$spaceBefore;
-    if($y-$height<50&&$pageLines){$pages[]=$pageLines;$pageLines=[];$y=792.0;}
-    $y-=$height;
-    $pageLines[]=[$text,$size,$bold,$y];
+  if($page||!$pages)$pages[]=$page;
+  // Prepara le immagini una sola volta.
+  $images=[];$imageIndexByPhotoId=[];
+  foreach($pages as $pageItems){
+    foreach($pageItems as $item){
+      if($item[0]!=='photos')continue;
+      foreach($item[1] as $ph){
+        $photoId=(int)$ph['id'];
+        if(isset($imageIndexByPhotoId[$photoId]))continue;
+        $file=basename((string)($ph['file']??''));
+        $img=$file!==''&&$photoStorage!==''?pdfPhotoImage(rtrim($photoStorage,'/').'/'.$file):null;
+        $imageIndexByPhotoId[$photoId]=$img!==null?count($images):-1;
+        if($img!==null)$images[]=$img;
+      }
+    }
   }
-  if($pageLines||!$pages)$pages[]=$pageLines;
-  $objects=[];
-  $pageObjectIds=[];
+  $objects=[];$pageObjectIds=[];$pageContents=[];
   $nextId=5; // 1 catalogo, 2 pagine, 3 Helvetica, 4 Helvetica-Bold
-  $pageContents=[];
-  foreach($pages as $page){
-    $stream='';
-    foreach($page as [$text,$size,$bold,$lineY]){
-      if($text==='')continue;
-      $font=$bold?'/F2':'/F1';
-      $stream.='BT '.$font.' '.$size.' Tf 50 '.number_format($lineY,2,'.','').' Td ('.pdfText($text).") Tj ET\n";
+  $imageObjectIds=[];
+  foreach($images as $idx=>$img){$imageObjectIds[$idx]=$nextId;$nextId++;}
+  foreach($pages as $pageItems){
+    $stream='';$usedImages=[];
+    foreach($pageItems as $item){
+      if($item[0]==='text'){
+        [, $text,$size,$bold,$lineY]=$item;
+        if($text==='')continue;
+        $font=$bold?'/F2':'/F1';
+        $stream.='BT '.$font.' '.$size.' Tf '.number_format($margin,2,'.','').' '.number_format($lineY,2,'.','').' Td ('.pdfText($text).") Tj ET\n";
+      }else{
+        $pair=$item[1];$boxBottom=$item[2];
+        foreach($pair as $col=>$ph){
+          $x=$margin+$col*($boxW+$photoGap);
+          // Cornice del riquadro foto.
+          $stream.='0.8 g '.number_format($x,2,'.','').' '.number_format($boxBottom,2,'.','').' '.number_format($boxW,2,'.','').' '.number_format($boxH,2,'.','')." re f 0 g\n";
+          $idx=$imageIndexByPhotoId[(int)$ph['id']]??-1;
+          if($idx>=0){
+            [, $iw,$ih]=$images[$idx];
+            $scale=min($boxW/$iw,$boxH/$ih);
+            $dw=$iw*$scale;$dh=$ih*$scale;
+            $dx=$x+($boxW-$dw)/2;$dy=$boxBottom+($boxH-$dh)/2;
+            $name='/Im'.$idx;$usedImages[$name]=$imageObjectIds[$idx];
+            $stream.='q '.number_format($dw,2,'.','').' 0 0 '.number_format($dh,2,'.','').' '.number_format($dx,2,'.','').' '.number_format($dy,2,'.','').' cm '.$name." Do Q\n";
+          }else{
+            $stream.='BT /F1 9 Tf '.number_format($x+8,2,'.','').' '.number_format($boxBottom+$boxH/2,2,'.','').' Td ('.pdfText('Foto non disponibile').") Tj ET\n";
+          }
+          $caption=trim((string)($ph['didascalia']??''));
+          $captionText='#'.$ph['id'].($caption!==''?' '.$caption:'').' - '.$fmtDate($ph['scattata_il']??$ph['data']??null).' - '.($ph['caricata_da_nome']??'-');
+          $maxChars=(int)floor($boxW/(8*0.52));
+          if(mb_strlen($captionText)>$maxChars)$captionText=mb_substr($captionText,0,$maxChars-1).'…';
+          $stream.='BT /F1 8 Tf '.number_format($x,2,'.','').' '.number_format($boxBottom-12,2,'.','').' Td ('.pdfText($captionText).") Tj ET\n";
+          $stream.='BT /F1 8 Tf '.number_format($x,2,'.','').' '.number_format($boxBottom-23,2,'.','').' Td ('.pdfText(basename((string)($ph['file']??''))).") Tj ET\n";
+        }
+      }
     }
-    $pageContents[]=$stream;
+    $pageContents[]=[$stream,$usedImages];
     $pageObjectIds[]=$nextId;$nextId+=2;
   }
   $kids=implode(' ',array_map(static fn($id)=>$id.' 0 R',$pageObjectIds));
@@ -626,9 +717,17 @@ function buildReportPdf(array $current,array $pins,array $comments,array $photos
   $objects[2]='<< /Type /Pages /Kids ['.$kids.'] /Count '.count($pages).' >>';
   $objects[3]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
   $objects[4]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
-  foreach($pageContents as $idx=>$stream){
+  foreach($images as $idx=>[$bytes,$iw,$ih]){
+    $objects[$imageObjectIds[$idx]]='<< /Type /XObject /Subtype /Image /Width '.$iw.' /Height '.$ih.' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '.strlen($bytes)." >>\nstream\n".$bytes."\nendstream";
+  }
+  foreach($pageContents as $idx=>[$stream,$usedImages]){
     $pageId=$pageObjectIds[$idx];$contentId=$pageId+1;
-    $objects[$pageId]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '.$contentId.' 0 R >>';
+    $xobject='';
+    if($usedImages){
+      $refs=[];foreach($usedImages as $name=>$oid)$refs[]=$name.' '.$oid.' 0 R';
+      $xobject=' /XObject << '.implode(' ',$refs).' >>';
+    }
+    $objects[$pageId]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>'.$xobject.' >> /Contents '.$contentId.' 0 R >>';
     $objects[$contentId]='<< /Length '.strlen($stream)." >>\nstream\n".$stream.'endstream';
   }
   ksort($objects);
@@ -975,7 +1074,7 @@ try {
       $content=buildReportCsv($current,$pins,$comments,$photos);
       header('Content-Type: text/csv; charset=utf-8');
     }else{
-      $content=buildReportPdf($current,$pins,$comments,$photos);
+      $content=buildReportPdf($current,$pins,$comments,$photos,(string)($config['photo_storage']??''));
       header('Content-Type: application/pdf');
     }
     header('Content-Disposition: attachment; filename="'.$filename.'"');
@@ -1470,7 +1569,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -1487,7 +1586,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.1 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
