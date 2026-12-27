@@ -62,6 +62,44 @@ function canViewPin(PDO $db,array $u,int $pinId): bool {
 }
 function requirePinAccess(PDO $db,array $u,int $pinId): void { if(!canViewPin($db,$u,$pinId))out(404,['error'=>'Pin non trovato']); }
 function activeShift(PDO $db,int $uid): bool { $q=$db->prepare('SELECT id FROM shifts WHERE user_id=? AND fine IS NULL ORDER BY id DESC LIMIT 1');$q->execute([$uid]);return (bool)$q->fetchColumn(); }
+
+function closeStaleShifts(PDO $db,array $config): int {
+  // Chiusura automatica del servizio rimasto attivo senza aggiornamenti di
+  // posizione per oltre 6 ore (impostabile in app_settings con la chiave
+  // shift_auto_close_hours, 0 = disattivata). La fine turno viene registrata
+  // all'ultimo aggiornamento ricevuto (o all'inizio se nessuna posizione),
+  // la posizione corrente viene rimossa e l'utente sparisce dalla lista
+  // "in servizio". Viene eseguita in modo opportunistico sulle richieste
+  // /positions e /shift/*, senza bisogno di cron.
+  try{
+    $settings=readAppSettings($db);
+    $hours=array_key_exists('shift_auto_close_hours',$settings)?(float)$settings['shift_auto_close_hours']:6.0;
+    if($hours<=0)return 0;
+    $seconds=(int)round($hours*3600);
+    $q=$db->prepare('SELECT s.id,s.user_id,s.inizio,COALESCE(p.aggiornato_il,s.inizio) ultimo_aggiornamento FROM shifts s LEFT JOIN positions p ON p.user_id=s.user_id WHERE s.fine IS NULL AND COALESCE(p.aggiornato_il,s.inizio) < DATE_SUB(NOW(),INTERVAL ? SECOND)');
+    $q->bindValue(1,$seconds,PDO::PARAM_INT);$q->execute();
+    $stale=$q->fetchAll();
+    if(!$stale)return 0;
+    $closed=0;
+    foreach($stale as $shift){
+      $upd=$db->prepare('UPDATE shifts SET fine=? WHERE id=? AND fine IS NULL');
+      $upd->execute([$shift['ultimo_aggiornamento'],$shift['id']]);
+      if($upd->rowCount()===0)continue;
+      $closed++;
+      $still=$db->prepare('SELECT 1 FROM shifts WHERE user_id=? AND fine IS NULL LIMIT 1');
+      $still->execute([$shift['user_id']]);
+      if(!$still->fetchColumn()){
+        $del=$db->prepare('DELETE FROM positions WHERE user_id=?');
+        $del->execute([$shift['user_id']]);
+      }
+      audit($db,$config,(int)$shift['user_id'],'turno_chiuso_automaticamente','shift',(int)$shift['id'],['inizio'=>$shift['inizio'],'ultimo_aggiornamento'=>$shift['ultimo_aggiornamento'],'ore_senza_aggiornamenti'=>$hours]);
+    }
+    return $closed;
+  }catch(Throwable $e){
+    error_log('[ocp-shift] chiusura automatica: '.$e->getMessage());
+    return 0;
+  }
+}
 function captureTime(string $tmp,string $mime,string $manual,array $config): ?string {
   $timezoneName=(string)($config['app']['timezone']??'Europe/Rome');
   try{$timezone=new DateTimeZone($timezoneName);}catch(Throwable){$timezone=new DateTimeZone('Europe/Rome');}
@@ -113,6 +151,7 @@ function telegramAvailableEvents(): array {
     'logout'=>'Disconnessione utente',
     'turno_iniziato'=>'Inizio servizio',
     'turno_terminato'=>'Fine servizio',
+    'turno_chiuso_automaticamente'=>'Fine servizio automatica (senza aggiornamenti)',
     'pin_creato'=>'Aggiunta pin',
     'pin_modificato'=>'Modifica pin',
     'pin_spostato'=>'Spostamento pin',
@@ -1203,9 +1242,10 @@ try {
     $full=rtrim($config['photo_storage'],'/').'/'.basename($f);if(!is_file($full))out(404,['error'=>'File non trovato']);
     $mime=(new finfo(FILEINFO_MIME_TYPE))->file($full);header('Content-Type: '.$mime);header('Content-Disposition: inline; filename="foto"');header('Content-Length: '.filesize($full));readfile($full);exit;
   }
-  if($path==='/shift/status'&&$method==='GET')out(200,['active'=>activeShift($pdo,(int)$u['id'])]);
+  if($path==='/shift/status'&&$method==='GET'){closeStaleShifts($pdo,$config);out(200,['active'=>activeShift($pdo,(int)$u['id'])]);}
   if($path==='/shift/start'&&$method==='POST'){
     role($u,['admin','ufficio','operatore']);
+    closeStaleShifts($pdo,$config);
     if(!activeShift($pdo,(int)$u['id'])){$q=$pdo->prepare('INSERT INTO shifts(user_id,inizio) VALUES(?,NOW())');$q->execute([$u['id']]);audit($pdo,$config,(int)$u['id'],'turno_iniziato','shift',(int)$pdo->lastInsertId());}out(200,['ok'=>true]);
   }
   if($path==='/shift/end'&&$method==='POST'){role($u,['admin','ufficio','operatore']);$q=$pdo->prepare('UPDATE shifts SET fine=NOW() WHERE user_id=? AND fine IS NULL');$q->execute([$u['id']]);$q=$pdo->prepare('DELETE FROM positions WHERE user_id=?');$q->execute([$u['id']]);audit($pdo,$config,(int)$u['id'],'turno_terminato','user',(int)$u['id']);out(200,['ok'=>true]);}
@@ -1228,6 +1268,7 @@ try {
   }
   if($path==='/positions'&&$method==='GET'){
     role($u,['admin','ufficio','operatore']);
+    closeStaleShifts($pdo,$config);
     $settings=mapSettings($pdo);
     $hasMovementColumns=tableColumnExists($pdo,'positions','velocita_ms')&&tableColumnExists($pdo,'positions','direzione_gradi');
     $movementSelect=$hasMovementColumns?',p.velocita_ms,p.direzione_gradi':',NULL velocita_ms,NULL direzione_gradi';
@@ -1579,7 +1620,7 @@ try {
     need(mb_strlen($q)>=2&&mb_strlen($q)<=200,'Inserisci almeno 2 caratteri per la ricerca');
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=it&q='.rawurlencode($q);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.6 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio ricerca indirizzi temporaneamente non disponibile']);
     $rows=json_decode($res['body'],true);
     if(!is_array($rows))$rows=[];
@@ -1596,7 +1637,7 @@ try {
     [$lat,$lng]=coords($_GET);
     $baseUrl=(string)($config['app']['base_url']??'https://ocp.xorse.it');
     $url='https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=it&lat='.rawurlencode((string)$lat).'&lon='.rawurlencode((string)$lng);
-    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.6 (+'.$baseUrl.')','Accept: application/json'],null,5);
+    $res=httpRequest($url,'GET',['User-Agent: OCP/1.9.7 (+'.$baseUrl.')','Accept: application/json'],null,5);
     if(!$res['ok'])out(502,['error'=>'Servizio reverse geocoding temporaneamente non disponibile']);
     $data=json_decode($res['body'],true);
     if(!is_array($data))out(404,['error'=>'Indirizzo non trovato']);
