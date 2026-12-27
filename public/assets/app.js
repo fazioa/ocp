@@ -51,9 +51,9 @@ function setLoggedIn(on) {
   $('shiftBtn').classList.toggle('hidden',me?.ruolo==='ospite');
   $('guestMapSection').classList.toggle('hidden',me?.ruolo!=='admin');
   $('who').textContent=`${me.nome} · ${roleLabel(me.ruolo)}`;
-  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.9.4';
+  $('infoVersion').textContent=APP_CONFIG.appVersion||'1.9.5';
   $('infoAuthor').textContent=APP_CONFIG.authorName||'xorse.it';
-  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.9.4'} · ${APP_CONFIG.authorName||'xorse.it'}`;
+  $('splashVersionText').textContent=`Versione ${APP_CONFIG.appVersion||'1.9.5'} · ${APP_CONFIG.authorName||'xorse.it'}`;
   hideSplash();
 }
 function roleLabel(role){return ({admin:'Admin',ufficio:'Ufficio',operatore:'Operatore',ospite:'Ospite'})[role]||role;}
@@ -66,7 +66,7 @@ async function logout() {
 function initMap() {
   if(map) return;
   map=L.map('map').setView([43.55,10.31],13);
-  baseLayer=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+  baseLayer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
   satelliteLayer=L.tileLayer(APP_CONFIG.satelliteUrl||'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:APP_CONFIG.satelliteAttribution||'Tiles © Esri'});
   pinLayer=L.layerGroup().addTo(map); userLayer=L.layerGroup().addTo(map);
   map.on('click',e=>{ if(editMode && canManagePins()) return; if(canCreatePin() && window.confirm('Creare un pin in questo punto?')) openPinForm(null,e.latlng); });
@@ -478,7 +478,7 @@ function clearGuestPreview(){hoverGuestId=null;hoverDeniedPinIds=null;redrawPins
 function initAccessMap(){
   if(accessMap)return;
   accessMap=L.map('accessMap').setView([43.55,10.31],12);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(accessMap);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(accessMap);
   accessLayer=L.layerGroup().addTo(accessMap);
 }
 function renderAccessPins(){
