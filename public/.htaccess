@@ -10,3 +10,18 @@ RewriteRule ^api/.+$ api/index.php [QSA,L]
 <FilesMatch "\.(env|ini|log|sql|md)$">
   Require all denied
 </FilesMatch>
+
+# Intestazioni di sicurezza (1.9.4). CSP compatibile con Leaflet da unpkg,
+# tile OpenStreetMap, satellite Esri, foto blob: e service worker.
+# Se in config.js si imposta un satelliteUrl su altro host, aggiungere
+# quell'host a img-src qui sotto e in public/api/index.php.
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://server.arcgisonline.com; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+  Header always set X-Frame-Options "DENY"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set Permissions-Policy "geolocation=(self), camera=(self), microphone=(), payment=(), usb=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Cross-Origin-Resource-Policy "same-origin"
+</IfModule>
